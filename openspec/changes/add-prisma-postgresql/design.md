@@ -2,46 +2,45 @@
 
 ## Context
 
-The backend is a NestJS TypeScript starter with no data access layer or database configuration. Its `.gitignore` already excludes `.env`, and the TypeScript build is scoped to `src`. See proposal.md for motivation and scope.
+The backend already has Prisma ORM 7 CLI/client, PostgreSQL adapter dependencies, `prisma.config.ts`, and introspected `tenants` and `users` models. The NestJS app has no database provider yet. Its build includes `src` only (`rootDir: ./src`), while Prisma Client currently generates into the repository-level `generated/prisma` directory. See proposal.md for the motivation and scope.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Provide a PostgreSQL Prisma CLI setup for introspection and schema migrations.
-- Make the database URL configurable without committing credentials.
-- Keep schema and migration tooling usable independently of NestJS runtime code.
+- Make one shared Prisma Client injectable by NestJS feature services.
+- Connect using the configured PostgreSQL `DATABASE_URL` and close the connection during graceful shutdown.
+- Keep generated client code inside the NestJS build root.
 
 **Non-Goals:**
-- Define application data models before the existing database is inspected.
-- Add a NestJS Prisma service or change request handling.
-- Apply migrations to a real database as part of setup.
+- Add feature-specific controllers, CRUD operations, or business rules.
+- Add or change database models or apply migrations to a database.
+- Create a Prisma Client per request or per feature service.
 
 ## Decisions
 
-- **Use Prisma ORM 7.x.** Its established CLI supports both `db pull` and Prisma Migrate workflows. Prisma ORM 8 is currently a release candidate and changes the schema and migration workflow; adopting it would not match the requested familiar pull/migrate commands. Keep the CLI and client on the same major version.
-- **Use the PostgreSQL driver adapter.** Add `@prisma/adapter-pg` and `pg` alongside `@prisma/client`; Prisma ORM 7's recommended PostgreSQL runtime uses the adapter. Add `dotenv` and load `DATABASE_URL` from `prisma.config.ts`, since Node does not load `.env` files automatically.
-- **Keep the Prisma schema under `prisma/`.** Set the datasource provider to `postgresql`, configure the URL in `prisma.config.ts`, and store migrations in `prisma/migrations/`. Generate the client into a dedicated generated directory; do not add application imports yet.
-- **Expose distinct npm scripts.** Include `prisma:validate`, `prisma:generate`, `prisma:pull`, `prisma:migrate:dev`, and `prisma:migrate:deploy` so schema checks, local introspection, development migration creation/application, and deployment migration application are explicit operations.
-- **Document the existing-database path carefully.** `db pull` introspects the live schema into Prisma models. Before Prisma Migrate manages a populated database, it must be baselined; a developer must review the baseline rather than blindly applying an initial migration. For a new or disposable development database, create models and use `migrate dev` to create and apply migrations.
-- **Provide placeholders only.** `.env.example` contains a PostgreSQL URL template. Developers copy it to `.env` and fill in their own credentials; the existing ignore rule keeps `.env` out of version control.
+- **Provide one shared client through a NestJS module.** A `PrismaService` owns the Prisma Client and PostgreSQL adapter; a `PrismaModule` provides and exports that service, and the root application module imports it. Feature modules can then inject the same provider.
+- **Follow the NestJS lifecycle.** Connect during module initialization and disconnect during application shutdown. This makes an unavailable or misconfigured database visible when the application starts instead of when the first request happens.
+- **Use NestJS configuration at runtime.** Register `ConfigModule.forRoot({ isGlobal: true })` in the root module and inject `ConfigService` into the Prisma provider and bootstrap. This keeps application configuration within Nest's module system.
+- **Load Prisma CLI environment separately.** The pull and development-migration npm scripts use Node's built-in `--env-file` option to read local `.env`; deployment migration commands read `DATABASE_URL` from the deployment process environment. `prisma.config.ts` reads `process.env` and permits an empty URL for commands such as client generation that do not connect to a database.
+- **Generate client code under `src/generated/prisma`.** This places generated imports inside the existing TypeScript `rootDir` and Nest `sourceRoot`. Exclude generated code from Git and linting while retaining it in the TypeScript build.
+- **Use the already introspected models without adding example routes.** The generated client exposes those models to future feature services. The change establishes the access layer only; it does not choose a particular query or alter business behavior.
 
 ## Risks / Trade-offs
 
-- [Existing database is not yet known to Prisma Migrate] → Document introspection and baseline as separate steps; do not include commands that automatically mutate a live database.
-- [Generated client can become stale after schema changes] → Document running `prisma:generate` after `db pull` or schema edits.
-- [Prisma 7 is not the newest major] → Choose it for the requested `db pull` and migration CLI behavior, and keep the major version explicit so a future Prisma 8 upgrade is deliberate.
+- [The app will require a reachable PostgreSQL database at startup] → Document the runtime `DATABASE_URL` requirement and test provider behavior without a live database where possible.
+- [Generated sources can create noisy lint results or accidental commits] → Exclude the generated directory from linting and Git while including it in compilation.
+- [Introspection did not represent the database's check constraints or row-level security] → Keep those database-owned constraints in mind when creating future migrations; this runtime provider does not change them.
 
 ## Migration Plan
 
-1. Install the Prisma 7 CLI, client, PostgreSQL adapter/driver, and dotenv; add the schema/config, npm scripts, `.env.example`, and usage documentation.
-2. Copy `.env.example` to `.env` and set a PostgreSQL connection URL.
-3. For an existing database, run introspection and generate the client. Review the resulting models, then baseline the database before using Migrate for future schema changes.
-4. For a new database, author models, create a development migration with `migrate dev`, review it, and apply committed migrations in deployment with `migrate deploy`.
+1. Change the Prisma generator output to `src/generated/prisma` and update ignore/lint handling.
+2. Add the shared Prisma service/module with PostgreSQL adapter and lifecycle hooks; load environment configuration before Nest bootstrap and register the module in the root application module.
+3. Document provider injection and runtime environment setup.
+4. Verify client generation, Nest build, and focused lifecycle/provider tests without applying database changes.
 
-Rollback is limited to reverting the configuration and dependency changes. This setup does not automatically roll back SQL already applied to a database.
+Rollback consists of removing the NestJS provider/module registration and restoring the previous generated output path. Existing Prisma CLI scripts and database schemas remain usable independently.
 
 ## References
 
-- [Prisma ORM 7: add to an existing PostgreSQL project](https://www.prisma.io/docs/v7/prisma-orm/add-to-existing-project/postgresql)
-- [Prisma ORM 7 config reference](https://www.prisma.io/docs/orm/v7/reference/prisma-config-reference)
-- [Prisma ORM release status](https://www.prisma.io/docs/orm/release-status)
+- [Prisma ORM 7 with NestJS](https://www.prisma.io/docs/guides/v7/frameworks/nestjs)
+- [Prisma ORM 7 PostgreSQL driver adapter](https://www.prisma.io/docs/orm/v7/core-concepts/supported-databases/database-drivers)

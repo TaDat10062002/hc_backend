@@ -14,3 +14,10 @@
 ## 3. Verify integration
 
 - [x] 3.1 Run Prisma schema validation, client generation, and the backend build; confirm all complete without requiring a database mutation.
+
+## 4. Add NestJS database access
+
+- [x] 4.1 Generate Prisma Client under `src/generated/prisma` and update Git/lint exclusions for generated code; verify `npm run prisma:generate` and `npm run lint` succeed.
+- [x] 4.2 Add a shared Prisma service and module using the PostgreSQL adapter, `DATABASE_URL`, and NestJS startup/shutdown lifecycle hooks; verify focused tests cover provider injection and connect/disconnect behavior without a live database.
+- [x] 4.3 Load runtime environment configuration before Nest bootstrap and register/export the Prisma provider through the application modules; verify `npm run build` succeeds and a feature service can inject it.
+- [x] 4.4 Update the README with runtime environment requirements and a feature-service injection example; verify the documented import path matches the generated client output.

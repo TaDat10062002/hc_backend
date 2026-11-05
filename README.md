@@ -62,6 +62,8 @@ npm run prisma:generate
 
 `prisma:pull` reads the database structure and updates the local Prisma schema; it does not apply schema changes to the database.
 
+The `prisma:pull` and `prisma:migrate:dev` npm scripts load `.env` using Node's built-in `--env-file` option. `prisma:migrate:deploy` reads `DATABASE_URL` from the deployment process environment.
+
 If Prisma Migrate will manage this database afterward, baseline the existing schema first and review the generated baseline migration before marking it as applied. Do not run an initial development migration against a database that already has tables. See the [Prisma baselining guide](https://www.prisma.io/docs/orm/prisma-migrate/workflows/baselining) for the baseline procedure.
 
 ### Create and apply migrations
@@ -79,6 +81,28 @@ npm run prisma:migrate:deploy
 ```
 
 `prisma:migrate:dev` creates and applies migrations in development. `prisma:migrate:deploy` only applies pending committed migrations; it does not create new ones. These commands require a valid `DATABASE_URL` for the target environment.
+
+### Query the database from NestJS
+
+NestJS `ConfigModule` loads `.env` during bootstrap. The application connects Prisma during startup and disconnects on graceful shutdown. A valid, reachable PostgreSQL `DATABASE_URL` is required to start the application. Production environments should provide `DATABASE_URL` through their runtime environment.
+
+`AppModule` imports `PrismaModule`. To use Prisma in another feature module, import `PrismaModule` there and inject `PrismaService` into the feature service:
+
+```typescript
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  findAll() {
+    return this.prisma.users.findMany();
+  }
+}
+```
+
+The generated Prisma Client is stored under `src/generated/prisma`; run `npm run prisma:generate` after changing the Prisma schema or pulling database changes.
 
 ## Compile and run the project
 
