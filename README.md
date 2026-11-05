@@ -31,6 +31,55 @@
 $ npm install
 ```
 
+## Database setup (PostgreSQL / Prisma)
+
+Copy `.env.example` to `.env` and replace the placeholder with your PostgreSQL connection details. In PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+On macOS or Linux:
+
+```bash
+cp .env.example .env
+```
+
+Validate the Prisma schema with:
+
+```bash
+npm run prisma:validate
+```
+
+### Introspect an existing database
+
+Set `DATABASE_URL` in `.env` to the existing PostgreSQL database, then pull its structure into `prisma/schema.prisma` and generate the Prisma Client:
+
+```bash
+npm run prisma:pull
+npm run prisma:generate
+```
+
+`prisma:pull` reads the database structure and updates the local Prisma schema; it does not apply schema changes to the database.
+
+If Prisma Migrate will manage this database afterward, baseline the existing schema first and review the generated baseline migration before marking it as applied. Do not run an initial development migration against a database that already has tables. See the [Prisma baselining guide](https://www.prisma.io/docs/orm/prisma-migrate/workflows/baselining) for the baseline procedure.
+
+### Create and apply migrations
+
+For a new or disposable development database, define models in `prisma/schema.prisma` and create/apply a migration with:
+
+```bash
+npm run prisma:migrate:dev -- --name init
+```
+
+Commit the reviewed migration files in `prisma/migrations/`. Deployment environments apply committed migrations with:
+
+```bash
+npm run prisma:migrate:deploy
+```
+
+`prisma:migrate:dev` creates and applies migrations in development. `prisma:migrate:deploy` only applies pending committed migrations; it does not create new ones. These commands require a valid `DATABASE_URL` for the target environment.
+
 ## Compile and run the project
 
 ```bash
