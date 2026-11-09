@@ -31,7 +31,14 @@ model users {
   created_at        DateTime    @default(now()) @db.Timestamptz(6)
   updated_at        DateTime    @default(now()) @db.Timestamptz(6)
   tenant_id         String?     @db.Uuid
+  role              user_role?
   tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+enum user_role {
+  SUPERADMIN
+  ADMIN
+  EDITOR
 }
 
 enum tenant_status {

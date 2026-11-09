@@ -66,6 +66,12 @@ The `prisma:pull` and `prisma:migrate:dev` npm scripts load `.env` using Node's 
 
 If Prisma Migrate will manage this database afterward, baseline the existing schema first and review the generated baseline migration before marking it as applied. Do not run an initial development migration against a database that already has tables. See the [Prisma baselining guide](https://www.prisma.io/docs/orm/prisma-migrate/workflows/baselining) for the baseline procedure.
 
+### Existing users and staff roles
+
+The `add_user_role` migration only creates the `user_role` enum and adds a nullable `users.role` column. It does not grant roles to existing users or alter existing check constraints or row-level security. Before applying it to an existing database, inspect its schema and policies, create and review a baseline according to the Prisma guide above, and review the migration against that database. Do not apply an initial migration that recreates existing tables.
+
+An authorized operator must explicitly assign each approved role (`SUPERADMIN`, `ADMIN`, or `EDITOR`) through an approved database administration process. Check the intended account and tenant before assigning a role; do not infer `SUPERADMIN` from a null `tenant_id`. This change does not provide a role management endpoint or enforce role permissions.
+
 ### Create and apply migrations
 
 For a new or disposable development database, define models in `prisma/schema.prisma` and create/apply a migration with:
@@ -86,7 +92,9 @@ npm run prisma:migrate:deploy
 
 NestJS `ConfigModule` loads `.env` during bootstrap. The application connects Prisma during startup and disconnects on graceful shutdown. A valid, reachable PostgreSQL `DATABASE_URL` is required to start the application. Production environments should provide `DATABASE_URL` through their runtime environment.
 
-`AppModule` imports `PrismaModule`. To use Prisma in another feature module, import `PrismaModule` there and inject `PrismaService` into the feature service:
+The Supabase SDK dependency is installed, but no Supabase module is currently registered. `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are optional placeholders for future SDK integration and can stay empty. PostgreSQL access, including a database hosted by Supabase, uses `DATABASE_URL` through Prisma.
+
+`PrismaModule` provides `PrismaService`. Feature modules import it and keep their Prisma queries in their own repositories. Authentication uses the backend's session flow.
 
 ```typescript
 import { Injectable } from '@nestjs/common';
@@ -103,6 +111,24 @@ export class UsersService {
 ```
 
 The generated Prisma Client is stored under `src/generated/prisma`; run `npm run prisma:generate` after changing the Prisma schema or pulling database changes.
+
+### Staff sessions
+
+Configure `REDIS_URL` and a long random `SESSION_SECRET` in the runtime environment. The example file contains placeholders only. Redis must be reachable when the application starts; configure Redis persistence and eviction according to your operational requirements. Redis failures do not fall back to in-memory sessions.
+
+Staff can send `POST /api/v1/auth/login` with `{ "email": "...", "password": "..." }`, retrieve the current identity with `GET /api/v1/auth/me`, and invalidate the session with `POST /api/v1/auth/logout`. Login regenerates the session identifier. The identity response includes the current explicit `role` and `tenant_id`, which can be null; role and tenant authorization are not implemented by these endpoints.
+
+The `helpcenter.sid` cookie is HTTP-only. Its seven-day lifetime and the Redis TTL are renewed on each request with an existing valid session, so seven days means inactivity rather than an absolute maximum. In production (`NODE_ENV=production`), the cookie is Secure and requires HTTPS. Use `SESSION_TRUST_PROXY=true` only when a trusted reverse proxy terminates HTTPS and is the single proxy directly in front of the application.
+
+`SESSION_COOKIE_SAME_SITE` defaults to `lax` and can be `strict`, `lax`, or `none`. Set `FRONTEND_ORIGIN` to the exact allowed origin for credentialed CORS when required. Cross-site cookies (`none`) require production HTTPS and `FRONTEND_ORIGIN`; state-changing requests must include that exact `Origin` header. The frontend must send credentials on requests. Do not use a wildcard origin with credentialed requests.
+
+For optional Redis integration checks, run `TEST_REDIS_URL=redis://127.0.0.1:6379 npm test -- src/modules/auth/test/auth.integration.spec.ts` with a dedicated, empty Redis instance. In PowerShell set `$env:TEST_REDIS_URL` first; do not point these checks at a shared Redis instance.
+
+### Cấu hình môi trường và cấu trúc module
+
+`.env.example` liệt kê toàn bộ biến môi trường hiện được sử dụng, kèm nhóm cấu hình và các trường dự phòng Supabase. Điền `DATABASE_URL`, `REDIS_URL` và `SESSION_SECRET` trong `.env`; điều chỉnh `NODE_ENV`, `PORT`, cấu hình cookie, proxy và frontend theo môi trường triển khai. File `.env` thật không được ghi đè khi cập nhật cấu hình mẫu.
+
+Module chức năng được gom dưới `src/modules/<tên-module>/`. Auth gồm `dto/login.dto.ts`, `auth.controller.ts`, `auth.service.ts`, `auth.repository.ts`, `auth.module.ts` và phần cấu hình session. Controller tiếp nhận HTTP, service xử lý xác thực, repository chứa các truy vấn Prisma. `src/modules/redis/` cung cấp `RedisModule` và `RedisService`, chịu trách nhiệm kết nối Redis và đóng kết nối khi ứng dụng dừng; auth sử dụng Redis client này để lưu session.
 
 ## Compile and run the project
 

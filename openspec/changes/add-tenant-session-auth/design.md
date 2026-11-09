@@ -1,0 +1,43 @@
+﻿# Thiết kế
+
+## Bối cảnh
+
+Ứng dụng NestJS hiện tại sử dụng PostgreSQL thông qua Prisma. Model `users` được introspect có `tenant_id` cho phép null, email duy nhất trên toàn hệ thống và mật khẩu đã băm, nhưng chưa có role. Các ràng buộc kiểm tra và bảo mật cấp hàng (RLS) của cơ sở dữ liệu chưa được biểu diễn đầy đủ trong Prisma schema. Repository đã có `argon2`, `express-session`, `connect-redis` và `redis`. `AppModule` hiện tham chiếu một auth module chưa có trong source; cần giữ lại các thay đổi chưa commit hiện có. Xem phạm vi trong proposal.md.
+
+## Mục tiêu / Ngoài mục tiêu
+
+**Mục tiêu:**
+- Giữ xác thực session trong cách tổ chức module NestJS hiện có, sử dụng các dependency đã có.
+- Gom mỗi module chức năng vào thư mục riêng với DTO, controller, service và repository; tách kết nối Redis thành module hạ tầng riêng.
+- Cung cấp danh tính, role được lưu rõ ràng và quan hệ tenant hiện tại của tài khoản đã xác thực.
+- Hỗ trợ mô hình hiện tại, mỗi người dùng thuộc tối đa một tenant, và không suy ra role từ khóa ngoại có thể null.
+
+**Ngoài mục tiêu:**
+- Cho phép một tài khoản là thành viên của nhiều tenant, tạo giao diện quản lý role hoặc luồng cấp tài khoản nhân sự.
+- Triển khai phân quyền theo role hoặc tenant, quản lý tenant, danh mục và bài viết.
+- Thêm tích hợp AI hoặc kiến trúc và dependency phục vụ AI.
+
+## Các quyết định
+
+1. **Lưu role rõ ràng trên người dùng và cho phép role là null.** Biểu diễn rõ `SUPERADMIN`, `ADMIN` và `EDITOR` trong cơ sở dữ liệu. Quan hệ với tenant không bao giờ cấp hay suy ra role; đặc biệt, `tenant_id` null không biến tài khoản thành `SUPERADMIN`. Trường cho phép null giúp migration không tự động gán role cho người dùng hiện hữu. Người vận hành cấp rõ các role đã được phê duyệt theo quy trình có kiểm soát. Bảng role hoặc mô hình thành viên tạo thêm độ phức tạp chưa cần thiết với schema hiện tại; xem xét lại khi cần một người dùng thuộc nhiều tenant hoặc role có thể cấu hình. Việc thực thi quyền theo role thuộc change sau.
+2. **Dùng email và mật khẩu đã băm hiện có để nhân sự đăng nhập.** Xác minh mật khẩu bằng dependency Argon2 hiện có, từ chối thông tin không hợp lệ hoặc người dùng không hoạt động, tạo lại session ID sau khi xác thực và cung cấp các thao tác đăng nhập, xem danh tính của session hiện tại và đăng xuất. Đăng ký, khôi phục mật khẩu và cấp tài khoản nằm ngoài phạm vi.
+3. **Lưu danh tính session trong Redis và lấy dữ liệu tài khoản từ cơ sở dữ liệu.** Trình duyệt chỉ giữ session ID có chữ ký trong cookie HTTP-only; Redis lưu user ID đã xác thực và metadata của session. Khi lấy danh tính session, đọc role, trạng thái và quan hệ tenant hiện tại từ PostgreSQL, thay vì suy ra role từ tenant hay tin vào dữ liệu do client cung cấp. Change này xác thực session, chưa quyết định hoặc thực thi quyền truy cập theo role và tenant.
+4. **Gia hạn thời gian không hoạt động ở cả cookie và Redis.** Cấu hình `express-session` với `maxAge` cookie là 7 ngày, `rolling: true`, `resave: false` và `saveUninitialized: false`; dùng `connect-redis` với chức năng touch được bật. Bảo đảm thời hạn cookie và TTL trong Redis đều được gia hạn khi request sử dụng session hợp lệ hiện có. Đây là thời hạn không hoạt động được gia hạn liên tục; change này không đặt thời hạn tối đa tuyệt đối. Thời hạn cố định 7 ngày không đáp ứng yêu cầu rolling.
+5. **Cấu hình cookie và nơi lưu session theo môi trường triển khai.** Dùng secret từ cấu hình runtime, `httpOnly`, `secure` trong production và chính sách `sameSite` phù hợp (mặc định `lax` cho triển khai cùng site). Chỉ cấu hình trusted proxy và CORS có credentials khi môi trường triển khai yêu cầu; cookie cross-site cần cơ chế chống CSRF phù hợp. Không chuyển sang session trong bộ nhớ khi Redis không khả dụng. Đóng kết nối Redis đúng cách khi ứng dụng dừng.
+6. **Tách module chức năng và hạ tầng.** Đặt auth trong `src/modules/auth/`, gồm DTO đăng nhập, controller, service, repository và module. Repository chứa truy vấn Prisma, service xử lý xác thực, còn cấu hình cookie/session thuộc auth. `src/modules/redis/` cung cấp Redis client và quản lý vòng đời kết nối; auth sử dụng client được inject từ module này. Redis là module hạ tầng nên chỉ cần module và service, không tạo DTO, controller hoặc repository rỗng. `.env.example` liệt kê cấu hình theo nhóm, ghi rõ biến bắt buộc, tùy chọn và dự phòng để người vận hành điền `.env` thật.
+
+## Rủi ro / Đánh đổi
+
+- [Người dùng hiện hữu chưa có role rõ ràng sau migration] → Giữ role null cho đến khi người vận hành cấp role phù hợp; không bao giờ tự gán `SUPERADMIN` từ tenant null. Phân quyền sẽ được đặc tả ở change sau.
+- [Migration được tạo làm mất hoặc thay đổi ràng buộc hay RLS hiện có] → Kiểm tra cơ sở dữ liệu thực tế, tạo baseline theo tài liệu khi cần, rà soát SQL của migration và giữ các quy tắc thuộc cơ sở dữ liệu trước khi triển khai.
+- [Redis ngừng hoạt động hoặc loại bỏ dữ liệu làm session mất hiệu lực] → Từ chối xác thực khi có lỗi, cấu hình lưu trữ bền vững và chính sách loại bỏ của Redis, đồng thời ghi nhận ảnh hưởng đến đăng nhập trong tài liệu vận hành.
+- [Dữ liệu tài khoản thay đổi trong khi session còn hiệu lực] → Khi trả về danh tính session, đọc thông tin hiện tại từ cơ sở dữ liệu thay vì dựa vào bản sao role và tenant trong session.
+- [Lưu lượng liên tục giữ session tồn tại vô thời hạn] → Ghi rõ ý nghĩa thời gian không hoạt động 7 ngày; thời hạn tối đa tuyệt đối cần một quyết định riêng.
+- [Schema hiện tại chỉ cho phép một tenant trên mỗi tài khoản] → Giữ giới hạn này hiện tại và thiết kế rõ thay đổi về thành viên trong tương lai, không tự suy ra quyền với tenant khác.
+
+## Kế hoạch migration
+
+1. Kiểm tra cơ sở dữ liệu hiện có, tạo baseline cho Prisma migrations khi cần và rà soát migration thêm role cho phép null, không có mặc định cấp quyền và không thay đổi các ràng buộc hoặc RLS hiện có.
+2. Triển khai schema và cấu hình ứng dụng với Redis cùng session secret; kiểm tra kết nối vận hành trước khi bật đăng nhập cho nhân sự.
+3. Cấp rõ các role đã được phê duyệt cho tài khoản hiện hữu qua quy trình vận hành được phép; xác minh quan hệ tenant của các role tenant. Không tài khoản nào trở thành `SUPERADMIN` chỉ vì tenant là null.
+4. Rollback ứng dụng nếu cần và vô hiệu hóa các session bị ảnh hưởng. Giữ cột role cho đến khi có thể rollback cơ sở dữ liệu an toàn sau khi rà soát; không tự ý xóa các role đã được cấp.
