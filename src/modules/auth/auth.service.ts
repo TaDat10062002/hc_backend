@@ -1,5 +1,5 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { verify } from 'argon2';
+import { hash, verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';
 import { RedisService } from '../redis/redis.service.js';
@@ -67,6 +67,49 @@ export class AuthService {
     });
   }
 
+  async updateProfile(
+    context: SessionContext,
+    data: { name?: string; avatar_url?: string | null },
+  ) {
+    const userId = context.session?.userId;
+    if (!userId) throw new UnauthorizedException('Session is invalid');
+    await this.currentUser(userId);
+    const result = await this.repository.updateProfile(userId, data);
+    if (result.count !== 1)
+      throw new UnauthorizedException('Session is invalid');
+    await this.redis.client.del(`auth:identity:${userId}`);
+    return this.currentUser(userId);
+  }
+
+  async updatePassword(
+    context: SessionContext,
+    currentPassword: string,
+    newPassword: string,
+  ) {
+    const userId = context.session?.userId;
+    if (!userId) throw new UnauthorizedException('Session is invalid');
+    const user = await this.repository.findById(userId);
+    if (!user || user.id !== userId || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Session is invalid');
+    }
+    let valid = false;
+    try {
+      valid = await verify(user.password_hash, currentPassword);
+    } catch {
+      valid = false;
+    }
+    if (!valid) throw new UnauthorizedException('Invalid credentials');
+    const passwordHash = await hash(newPassword);
+    const result = await this.repository.updatePassword(
+      userId,
+      user.password_hash,
+      passwordHash,
+    );
+    if (result.count !== 1)
+      throw new UnauthorizedException('Session is invalid');
+    await this.logout(context);
+  }
+
   async authenticate(email: string, password: string): Promise<string> {
     const user = await this.repository.findByEmail(email);
     if (!user || user.status !== 'ACTIVE') {
@@ -87,7 +130,7 @@ export class AuthService {
 
   async currentUser(userId: string) {
     const user = await this.repository.findIdentityById(userId);
-    if (!user || user.status !== 'ACTIVE') {
+    if (!user || user.id !== userId || user.status !== 'ACTIVE') {
       throw new UnauthorizedException('Session is invalid');
     }
     return user;
@@ -97,7 +140,13 @@ export class AuthService {
     const key = `auth:identity:${userId}`;
     const cached = await this.redis.client.get(key);
     if (cached) {
-      return JSON.parse(cached) as Awaited<ReturnType<AuthService['currentUser']>>;
+      const identity = JSON.parse(cached) as Awaited<
+        ReturnType<AuthService['currentUser']>
+      >;
+      if (identity.id !== userId || identity.status !== 'ACTIVE') {
+        throw new UnauthorizedException('Session is invalid');
+      }
+      return identity;
     }
     const identity = await this.currentUser(userId);
     await this.redis.client.set(key, JSON.stringify(identity), {

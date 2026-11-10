@@ -47,7 +47,11 @@ async function bootstrap() {
         !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
         req.get('origin') !== frontendOrigin
       ) {
-        res.status(403).json({ message: 'Invalid request origin' });
+        res.status(403).json({
+          success: false,
+          data: null,
+          message: 'Invalid request origin',
+        });
         return;
       }
       next();

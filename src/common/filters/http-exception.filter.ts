@@ -16,11 +16,8 @@ interface ValidationError {
 
 interface ErrorResponse {
   success: false;
-  statusCode: number;
+  data: { errors: ValidationError[] } | null;
   message: string;
-  errors?: ValidationError[];
-  timestamp: string;
-  path: string;
 }
 
 @Catch()
@@ -64,18 +61,13 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const responseBody: ErrorResponse = isServerError
       ? {
           success: false,
-          statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+          data: null,
           message: 'Internal server error',
-          timestamp: new Date().toISOString(),
-          path: httpAdapter.getRequestUrl(request),
         }
       : {
           success: false,
-          statusCode,
+          data: this.getValidationErrors(exceptionResponse),
           message: this.getErrorMessage(exceptionResponse),
-          ...this.getValidationErrors(exceptionResponse),
-          timestamp: new Date().toISOString(),
-          path: httpAdapter.getRequestUrl(request),
         };
 
     httpAdapter.reply(response, responseBody, statusCode);
@@ -107,19 +99,19 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
   private getValidationErrors(
     exceptionResponse: unknown,
-  ): Pick<ErrorResponse, 'errors'> | object {
+  ): ErrorResponse['data'] {
     if (
       typeof exceptionResponse !== 'object' ||
       exceptionResponse === null ||
       !('errors' in exceptionResponse)
     ) {
-      return {};
+      return null;
     }
 
     const errors = exceptionResponse.errors;
 
     if (!Array.isArray(errors)) {
-      return {};
+      return null;
     }
 
     return { errors };

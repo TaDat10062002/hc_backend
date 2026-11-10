@@ -22,10 +22,12 @@
 
 ## 4. Hồ sơ và mật khẩu
 
-- [ ] 4.1 Thêm `avatar_url` cho phép null vào người dùng và migration được rà soát, giữ nguyên các ràng buộc và RLS hiện có; xác minh dữ liệu hiện hữu có avatar null.
-- [ ] 4.2 Triển khai API cập nhật tên và URL avatar hoặc xóa avatar về null cho chính người dùng; kiểm tra danh tính từ session và tài khoản đang hoạt động, từ chối danh tính không khớp, email và các trường không được phép, vô hiệu hóa cache danh tính và kiểm thử `/me` sau cập nhật.
-- [ ] 4.3 Thống nhất thư viện gửi Gmail nếu cần dependency mới, thời hạn token, giới hạn yêu cầu, quy tắc mật khẩu mới và chính sách các session khác sau khi đổi hoặc session sau khi đặt lại mật khẩu trước khi triển khai.
-- [ ] 4.4 Triển khai yêu cầu khôi phục và đặt lại mật khẩu qua liên kết Gmail với token ngẫu nhiên, lưu bản băm có TTL, sử dụng một lần và phản hồi không tiết lộ tài khoản; kiểm thử token sai, hết hạn, dùng lại và lỗi gửi.
-- [ ] 4.5 Triển khai API đổi mật khẩu cho chính tài khoản đang hoạt động theo session hợp lệ, xác minh mật khẩu hiện tại và băm mật khẩu mới; sau thành công hủy session hiện tại và xóa cookie, kiểm thử đăng nhập lại và từ chối dùng lại session cùng các trường hợp sai danh tính.
-- [ ] 4.6 Bổ sung tài liệu cấu hình Gmail, frontend và bảo mật token, cập nhật cấu hình mẫu không chứa secret; chạy các kiểm tra liên quan và build.
-- [ ] 4.7 Kiểm tra `/api/v1/auth/me` chỉ trả danh tính khớp user ID trong session, trả lỗi khi session hoặc danh tính không hợp lệ và giữ chính sách cache trạng thái 60 giây đã đặc tả; kiểm thử các trường hợp không khớp.
+- [x] 4.1 Thêm `avatar_url` cho phép null vào người dùng và migration được rà soát, giữ nguyên các ràng buộc và RLS hiện có; xác minh dữ liệu hiện hữu có avatar null.
+- [x] 4.2 Triển khai API cập nhật tên và URL avatar hoặc xóa avatar về null cho chính người dùng; kiểm tra danh tính từ session và tài khoản đang hoạt động, từ chối danh tính không khớp, email và các trường không được phép, vô hiệu hóa cache danh tính và kiểm thử `/me` sau cập nhật.
+- [x] 4.3 Thống nhất thư viện gửi Gmail nếu cần dependency mới, thời hạn token, giới hạn yêu cầu, quy tắc mật khẩu mới và chính sách các session khác sau khi đổi hoặc session sau khi đặt lại mật khẩu trước khi triển khai.
+
+  Đã thống nhất: Nodemailer qua Gmail SMTP; token 15 phút; tối đa 3 yêu cầu mỗi email trong 15 phút; mật khẩu mới 12–128 ký tự; giữ các session khác sau khi đổi hoặc đặt lại mật khẩu, riêng đổi mật khẩu hủy session hiện tại.
+- [x] 4.4 Triển khai yêu cầu khôi phục và đặt lại mật khẩu qua liên kết Gmail với token ngẫu nhiên, lưu bản băm có TTL, sử dụng một lần và phản hồi không tiết lộ tài khoản; kiểm thử token sai, hết hạn, dùng lại và lỗi gửi.
+- [x] 4.5 Triển khai API đổi mật khẩu cho chính tài khoản đang hoạt động theo session hợp lệ, xác minh mật khẩu hiện tại và băm mật khẩu mới; sau thành công hủy session hiện tại và xóa cookie, kiểm thử đăng nhập lại và từ chối dùng lại session cùng các trường hợp sai danh tính.
+- [x] 4.6 Bổ sung tài liệu cấu hình Gmail, frontend và bảo mật token, cập nhật cấu hình mẫu không chứa secret; chạy các kiểm tra liên quan và build.
+- [x] 4.7 Kiểm tra `/api/v1/auth/me` chỉ trả danh tính khớp user ID trong session, trả lỗi khi session hoặc danh tính không hợp lệ và giữ chính sách cache trạng thái 60 giây đã đặc tả; kiểm thử các trường hợp không khớp.

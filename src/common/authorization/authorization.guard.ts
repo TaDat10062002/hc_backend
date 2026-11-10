@@ -50,6 +50,7 @@ export class AuthorizationGuard implements CanActivate {
         },
       },
     });
+
     if (!user || user.status !== 'ACTIVE')
       throw new UnauthorizedException('Session is invalid');
     if ('authenticated' in policy) return true;

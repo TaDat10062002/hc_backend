@@ -142,7 +142,17 @@ The generated Prisma Client is stored under `src/generated/prisma`; run `npm run
 
 Configure `REDIS_URL` and a long random `SESSION_SECRET` in the runtime environment. The example file contains placeholders only. Redis must be reachable when the application starts; configure Redis persistence and eviction according to your operational requirements. Redis failures do not fall back to in-memory sessions.
 
-Staff can send `POST /api/v1/auth/login` with `{ "email": "...", "password": "..." }`, retrieve the current identity with `GET /api/v1/auth/me`, and invalidate the session with `POST /api/v1/auth/logout`. Login regenerates the session identifier. The identity response includes the current explicit `role` and `tenant_id`, which can be null; role and tenant authorization are not implemented by these endpoints.
+Staff can send `POST /api/v1/auth/login` with `{ "email": "...", "password": "..." }`, retrieve the current identity with `GET /api/v1/auth/me`, and invalidate the session with `POST /api/v1/auth/logout`. Login regenerates the session identifier. The identity response includes the current explicit `role` and `tenantId`, which can be null; role and tenant authorization are not implemented by these endpoints.
+
+Mọi response JSON dùng `{ "success": boolean, "data": ..., "message": string }`. Khi không cần trả dữ liệu, `data` là `null`; lỗi xác thực có `success: false` và `data: null`. Lỗi validation đặt danh sách `errors` trong `data`. `login`, `forgot-password`, `reset-password`, `update-password` và `logout` không trả thông tin tài khoản trong `data`. `update-profile` chỉ trả `name` và `avatar_url`. Chỉ `GET /api/v1/auth/me` trả danh tính gồm `id`, `email`, `name`, `avatar_url`, `tenantId`, `role` và `permissions`.
+
+### Hồ sơ và mật khẩu
+
+Sau khi áp dụng migration `add_user_avatar_url`, tài khoản có session hợp lệ dùng `PATCH /api/v1/auth/update-profile` với `name` và/hoặc `avatar_url`; gửi `avatar_url: null` để xóa avatar. Không thể sửa email qua API này. `GET /api/v1/auth/me` trả hồ sơ mới sau khi cập nhật.
+
+Gửi `PATCH /api/v1/auth/update-password` với `currentPassword` và `newPassword` để đổi mật khẩu. Mật khẩu mới dài từ 12 đến 128 ký tự. Sau khi đổi thành công, session hiện tại bị hủy và người dùng phải đăng nhập lại; các session khác được giữ nguyên.
+
+Để khôi phục mật khẩu, cấu hình `GMAIL_USER`, `GMAIL_APP_PASSWORD` (mật khẩu ứng dụng Gmail) và `PASSWORD_RESET_URL` là URL frontend đáng tin cậy, dùng HTTPS ngoài localhost. Gửi `POST /api/v1/auth/forgot-password` với `email`; phản hồi luôn giống nhau với email có hoặc không có tài khoản. Email chứa URL frontend có query `token`; frontend gửi token và `newPassword` tới `POST /api/v1/auth/reset-password`. Token chỉ dùng một lần, hết hạn sau 15 phút; tối đa ba yêu cầu mỗi email trong 15 phút. Session hiện có vẫn được giữ sau khi đặt lại. Không ghi token hoặc URL chứa token vào log, và cấu hình frontend tránh để lộ token qua referrer hoặc dịch vụ theo dõi. Nếu gửi Gmail thất bại, token bị hủy và phản hồi vẫn không tiết lộ trạng thái tài khoản.
 
 The `helpcenter.sid` cookie is HTTP-only. Its seven-day lifetime and the Redis TTL are renewed on each request with an existing valid session, so seven days means inactivity rather than an absolute maximum. In production (`NODE_ENV=production`), the cookie is Secure and requires HTTPS. Use `SESSION_TRUST_PROXY=true` only when a trusted reverse proxy terminates HTTPS and is the single proxy directly in front of the application.
 

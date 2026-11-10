@@ -8,6 +8,7 @@ import { PrismaService } from '../../../prisma/prisma.service.js';
 import { RedisService } from '../../redis/redis.service.js';
 import { AuthModule } from '../auth.module.js';
 import { SessionService } from '../session.service.js';
+import { SuccessResponseInterceptor } from '../../../common/response/success-response.interceptor.js';
 
 const redisUrl = process.env.TEST_REDIS_URL;
 const redisSuite = redisUrl ? describe : describe.skip;
@@ -85,6 +86,7 @@ redisSuite('Redis-backed authentication', () => {
       .compile();
 
     app = module.createNestApplication();
+    app.useGlobalInterceptors(new SuccessResponseInterceptor());
     app.use(app.get(SessionService).middleware);
     app.useGlobalPipes(
       new ValidationPipe({
@@ -109,13 +111,9 @@ redisSuite('Redis-backed authentication', () => {
       .post('/auth/login')
       .send({ email: user.email, password: 'correct-password' })
       .expect(200);
-    expect(login.body.role).toBeNull();
-    expect(login.body.tenant_id).toBeNull();
-    expect(login.body.permissions).toEqual({
-      'article.create': false,
-      'article.publish': false,
+    expect(login.body).toEqual({
+      success: true, data: null, message: 'Đăng nhập thành công',
     });
-    expect(login.body.password_hash).toBeUndefined();
     expect(String(login.headers['set-cookie'])).toContain('HttpOnly');
     const originalCookie = login.headers['set-cookie'];
 
@@ -134,13 +132,14 @@ redisSuite('Redis-backed authentication', () => {
     user.tenant_id = 'tenant-1';
 
     const me = await agent.get('/auth/me').expect(200);
-    expect(me.body).toMatchObject({
+    expect(me.body.data).toMatchObject({
       id: user.id,
       role: 'EDITOR',
-      tenant_id: 'tenant-1',
       tenantId: 'tenant-1',
       permissions: { 'article.create': true, 'article.publish': false },
     });
+    expect(me.body.data).not.toHaveProperty('tenant_id');
+    expect(me.body.data).not.toHaveProperty('status');
     expect(JSON.parse((await redis.get(keys[0]))!)).toMatchObject({
       tenantId: 'tenant-1',
       role: 'EDITOR',

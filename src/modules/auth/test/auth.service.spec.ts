@@ -1,4 +1,4 @@
-import { hash } from 'argon2';
+import { hash, verify } from 'argon2';
 import { UnauthorizedException } from '@nestjs/common';
 import type { Session, SessionData } from 'express-session';
 import type { AuthRepository } from '../auth.repository.js';
@@ -8,12 +8,17 @@ import type { RedisService } from '../../redis/redis.service.js';
 describe('AuthService', () => {
   const findByEmail = vi.fn();
   const findIdentityById = vi.fn();
+  const findById = vi.fn();
+  const updateProfile = vi.fn();
+  const updatePassword = vi.fn();
   const get = vi.fn();
   const set = vi.fn();
+  const del = vi.fn();
   const auth = new AuthService({
     findByEmail,
     findIdentityById,
-  } as unknown as AuthRepository, { client: { get, set } } as unknown as RedisService);
+    findById, updateProfile, updatePassword,
+  } as unknown as AuthRepository, { client: { get, set, del } } as unknown as RedisService);
   let passwordHash: string;
 
   beforeAll(async () => {
@@ -25,6 +30,10 @@ describe('AuthService', () => {
     findIdentityById.mockReset();
     get.mockReset();
     set.mockReset();
+    del.mockReset();
+    findById.mockReset();
+    updateProfile.mockReset();
+    updatePassword.mockReset();
   });
 
   afterEach(() => {
@@ -115,6 +124,71 @@ describe('AuthService', () => {
     findIdentityById.mockResolvedValue(null);
     await expect(auth.cachedCurrentUser('user-1')).rejects.toBeInstanceOf(UnauthorizedException);
     expect(set).not.toHaveBeenCalled();
+  });
+
+  it('rejects an identity that does not belong to the session on cache hit or miss', async () => {
+    const other = { id: 'other-user', status: 'ACTIVE' };
+    get.mockResolvedValueOnce(JSON.stringify(other)).mockResolvedValueOnce(null);
+    findIdentityById.mockResolvedValue(other);
+    const session = { userId: 'user-1' } as Session & Partial<SessionData>;
+    await expect(auth.currentSession({ session })).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(auth.currentSession({ session })).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('updates only the session user and invalidates their cached profile', async () => {
+    const identity = { id: 'user-1', status: 'ACTIVE', name: 'New name' };
+    findIdentityById.mockResolvedValue(identity);
+    updateProfile.mockResolvedValue({ count: 1 });
+    const session = { userId: 'user-1' } as Session & Partial<SessionData>;
+    await expect(auth.updateProfile({ session }, { name: 'New name', avatar_url: null })).resolves.toEqual(identity);
+    expect(updateProfile).toHaveBeenCalledWith('user-1', { name: 'New name', avatar_url: null });
+    expect(del).toHaveBeenCalledWith('auth:identity:user-1');
+    findIdentityById.mockResolvedValue({ ...identity, id: 'other' });
+    await expect(auth.updateProfile({ session }, { name: 'No' })).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(updateProfile).toHaveBeenCalledOnce();
+  });
+
+  it('returns the updated profile from /me after invalidating a cached identity', async () => {
+    const identity = { id: 'user-1', status: 'ACTIVE', name: 'Updated', avatar_url: null, tenantId: null, role: null, permissions: {} };
+    findIdentityById.mockResolvedValue(identity);
+    updateProfile.mockResolvedValue({ count: 1 });
+    get.mockResolvedValue(null);
+    const session = { userId: 'user-1', save: (callback: (error?: Error) => void) => callback() } as unknown as Session & Partial<SessionData>;
+    await auth.updateProfile({ session }, { name: 'Updated', avatar_url: null });
+    await expect(auth.currentSession({ session })).resolves.toMatchObject({ name: 'Updated', avatar_url: null });
+    expect(del).toHaveBeenCalledWith('auth:identity:user-1');
+  });
+
+  it('changes the session user password and destroys the current session', async () => {
+    findById.mockResolvedValue({ id: 'user-1', status: 'ACTIVE', password_hash: passwordHash });
+    updatePassword.mockResolvedValue({ count: 1 });
+    const destroy = vi.fn((callback: (error?: Error) => void) => callback());
+    const session = { userId: 'user-1', destroy } as unknown as Session & Partial<SessionData>;
+    await expect(auth.updatePassword({ session }, 'wrong', 'new-password-long')).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(updatePassword).not.toHaveBeenCalled();
+    await auth.updatePassword({ session }, 'correct-password', 'new-password-long');
+    expect(updatePassword).toHaveBeenCalledWith('user-1', passwordHash, expect.any(String));
+    expect(destroy).toHaveBeenCalledOnce();
+    findById.mockResolvedValue({ id: 'other', status: 'ACTIVE', password_hash: passwordHash });
+    await expect(auth.updatePassword({ session }, 'correct-password', 'new-password-long')).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(updatePassword).toHaveBeenCalledOnce();
+  });
+
+  it('requires a new login with the changed password after destroying the old session', async () => {
+    const user = { id: 'user-1', status: 'ACTIVE', password_hash: passwordHash };
+    findById.mockResolvedValue(user);
+    findByEmail.mockImplementation(async () => user);
+    updatePassword.mockImplementation(async (_id, _previous, next) => {
+      user.password_hash = next;
+      return { count: 1 };
+    });
+    const session = { userId: 'user-1', destroy: (callback: (error?: Error) => void) => { session.userId = ''; callback(); } } as unknown as Session & Partial<SessionData>;
+    await auth.updatePassword({ session }, 'correct-password', 'new-password-long');
+    await expect(auth.currentSession({ session })).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(auth.authenticate('user@example.com', 'correct-password')).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(auth.authenticate('user@example.com', 'new-password-long')).resolves.toBe('user-1');
+    expect(await verify(user.password_hash, 'new-password-long')).toBe(true);
   });
 
   it('propagates session store errors rather than completing login', async () => {

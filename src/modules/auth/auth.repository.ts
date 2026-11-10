@@ -16,6 +16,7 @@ export class AuthRepository {
         id: true,
         email: true,
         name: true,
+        avatar_url: true,
         status: true,
         roles: {
           select: {
@@ -46,5 +47,26 @@ export class AuthRepository {
       role: roles?.code ?? null,
       permissions,
     };
+  }
+
+  updateProfile(
+    userId: string,
+    data: { name?: string; avatar_url?: string | null },
+  ) {
+    return this.prisma.users.updateMany({
+      where: { id: userId, status: 'ACTIVE' },
+      data,
+    });
+  }
+
+  findById(userId: string) {
+    return this.prisma.users.findUnique({ where: { id: userId } });
+  }
+
+  updatePassword(userId: string, oldHash: string, passwordHash: string) {
+    return this.prisma.users.updateMany({
+      where: { id: userId, status: 'ACTIVE', password_hash: oldHash },
+      data: { password_hash: passwordHash },
+    });
   }
 }
