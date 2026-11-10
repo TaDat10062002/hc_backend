@@ -11,7 +11,7 @@
 - [x] 2.2 Triển khai đăng nhập nhân sự bằng email và mật khẩu với mật khẩu đã băm hiện có và Argon2, tạo lại session ID khi đăng nhập thành công; xác minh kết quả với tài khoản hợp lệ, thông tin không hợp lệ và tài khoản không hoạt động.
 - [x] 2.3 Triển khai xem danh tính của session hiện tại từ dữ liệu tài khoản hiện tại, gồm role được lưu rõ ràng và tenant liên kết, cùng chức năng đăng xuất; xác minh thông tin role và tenant được trả đúng, đăng xuất xóa session trong Redis, xóa cookie và ngăn dùng lại session ID đó.
 - [x] 2.4 Viết tài liệu về cấu hình Redis và session, cookie và proxy, giới hạn triển khai và thời hạn không hoạt động; xác minh cấu hình mẫu không chứa secret thực.
-- [x] 2.5 Lưu `userId`, `tenantId`, role và `permissions` trong session Redis khi đăng nhập; ánh xạ từng mã quyền trong danh mục thành boolean theo quyền được cấp, kể cả trường hợp tenant hoặc role null. Khi lấy danh tính hiện tại, đồng bộ tenant, role và permissions từ PostgreSQL nếu thay đổi. Kiểm thử nội dung session, các giá trị true/false và việc đồng bộ; giữ nguyên guard kiểm tra quyền từ PostgreSQL và hành vi xử lý tài khoản không hoạt động, lỗi Redis.
+- [x] 2.5 Lưu `userId`, `tenantId`, role và `permissions` trong session Redis khi đăng nhập; ánh xạ từng mã quyền trong danh mục thành boolean theo quyền được cấp, kể cả trường hợp tenant hoặc role null. Khi lấy danh tính, đồng bộ session từ cache Redis 60 giây hoặc từ PostgreSQL khi cache thiếu; guard của `/me` dùng cùng cache, còn các route kiểm tra quyền khác vẫn đọc PostgreSQL. Kiểm thử nội dung session, các giá trị true/false và hành vi cache.
 
 ## 3. Tích hợp
 
@@ -19,3 +19,13 @@
 - [x] 3.2 Chạy build của dự án và các bước kiểm tra hiện có liên quan, xử lý vấn đề phát sinh từ change này và ghi lại mọi phần xác minh phụ thuộc môi trường chưa thể hoàn thành.
 
   Ghi chú: Kiểm tra session đã dùng Redis thật và Prisma giả lập; e2e route hiện có đã kết nối PostgreSQL. Chưa kiểm tra đăng nhập trọn luồng với PostgreSQL thật vì cơ sở dữ liệu cấu hình chưa có cột `users.role` và migration chưa được áp dụng.
+
+## 4. Hồ sơ và mật khẩu
+
+- [ ] 4.1 Thêm `avatar_url` cho phép null vào người dùng và migration được rà soát, giữ nguyên các ràng buộc và RLS hiện có; xác minh dữ liệu hiện hữu có avatar null.
+- [ ] 4.2 Triển khai API cập nhật tên và URL avatar hoặc xóa avatar về null cho chính người dùng; kiểm tra danh tính từ session và tài khoản đang hoạt động, từ chối danh tính không khớp, email và các trường không được phép, vô hiệu hóa cache danh tính và kiểm thử `/me` sau cập nhật.
+- [ ] 4.3 Thống nhất thư viện gửi Gmail nếu cần dependency mới, thời hạn token, giới hạn yêu cầu, quy tắc mật khẩu mới và chính sách các session khác sau khi đổi hoặc session sau khi đặt lại mật khẩu trước khi triển khai.
+- [ ] 4.4 Triển khai yêu cầu khôi phục và đặt lại mật khẩu qua liên kết Gmail với token ngẫu nhiên, lưu bản băm có TTL, sử dụng một lần và phản hồi không tiết lộ tài khoản; kiểm thử token sai, hết hạn, dùng lại và lỗi gửi.
+- [ ] 4.5 Triển khai API đổi mật khẩu cho chính tài khoản đang hoạt động theo session hợp lệ, xác minh mật khẩu hiện tại và băm mật khẩu mới; sau thành công hủy session hiện tại và xóa cookie, kiểm thử đăng nhập lại và từ chối dùng lại session cùng các trường hợp sai danh tính.
+- [ ] 4.6 Bổ sung tài liệu cấu hình Gmail, frontend và bảo mật token, cập nhật cấu hình mẫu không chứa secret; chạy các kiểm tra liên quan và build.
+- [ ] 4.7 Kiểm tra `/api/v1/auth/me` chỉ trả danh tính khớp user ID trong session, trả lỗi khi session hoặc danh tính không hợp lệ và giữ chính sách cache trạng thái 60 giây đã đặc tả; kiểm thử các trường hợp không khớp.

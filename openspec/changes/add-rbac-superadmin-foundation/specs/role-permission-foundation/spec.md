@@ -29,7 +29,7 @@ Hệ thống MUST bảo toàn role đã được cấp rõ và role null khi chu
 - **THEN** người dùng vẫn không có role và không trở thành superadmin
 
 ### Requirement: Tương thích danh tính
-Danh tính được xác thực MUST tiếp tục trả về mã role được cấp hoặc null cùng tenant hiện tại theo hợp đồng đang có.
+Danh tính được xác thực MUST tiếp tục trả về mã role được cấp hoặc null cùng tenant theo hợp đồng đang có. Endpoint `/me` sử dụng cache danh tính 60 giây theo đặc tả `staff-session-auth`, nên thông tin có thể chưa phản ánh thay đổi mới nhất trong thời gian cache còn hiệu lực.
 
 #### Scenario: Đọc danh tính sau chuyển đổi
 - **WHEN** người dùng đang hoạt động có session hợp lệ lấy danh tính
