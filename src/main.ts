@@ -4,14 +4,30 @@ import { AppModule } from './app.module.js';
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { SessionService } from './modules/auth/session.service.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   app.setGlobalPrefix('api/v1');
-
   const configService = app.get(ConfigService);
+
+  if (configService.get<string>('NODE_ENV') === 'development') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Helpcenter API')
+      .setDescription('Tài liệu API cho backend Helpcenter.')
+      .setVersion('1.0')
+      .addCookieAuth('helpcenter.sid')
+      .build();
+    const swaggerDocument = () =>
+      SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('docs', app, swaggerDocument, {
+      useGlobalPrefix: true,
+      customSiteTitle: 'Helpcenter API Docs',
+    });
+  }
+
   const sessionService = app.get(SessionService);
 
   if (configService.get<string>('SESSION_TRUST_PROXY') === 'true') {

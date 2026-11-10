@@ -25,6 +25,10 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## API documentation
+
+Set `NODE_ENV=development` and start the backend, then open `http://localhost:3000/api/v1/docs` to browse the Swagger UI. Swagger is not mounted in other environments. Authentication endpoints use the `helpcenter.sid` session cookie.
+
 ## Project setup
 
 ```bash
@@ -70,7 +74,29 @@ If Prisma Migrate will manage this database afterward, baseline the existing sch
 
 The `add_user_role` migration only creates the `user_role` enum and adds a nullable `users.role` column. It does not grant roles to existing users or alter existing check constraints or row-level security. Before applying it to an existing database, inspect its schema and policies, create and review a baseline according to the Prisma guide above, and review the migration against that database. Do not apply an initial migration that recreates existing tables.
 
-An authorized operator must explicitly assign each approved role (`SUPERADMIN`, `ADMIN`, or `EDITOR`) through an approved database administration process. Check the intended account and tenant before assigning a role; do not infer `SUPERADMIN` from a null `tenant_id`. This change does not provide a role management endpoint or enforce role permissions.
+An authorized operator must explicitly assign each approved role (`SUPERADMIN`, `ADMIN`, or `EDITOR`) through an approved database administration process. Check the intended account and tenant before assigning a role; do not infer `SUPERADMIN` from a null `tenant_id`. This project does not yet provide a role management endpoint.
+
+### RBAC foundation and superadmin bootstrap
+
+The `add-rbac-superadmin-foundation` change replaces the nullable enum with a nullable role reference and adds role, permission, and role-permission tables. The subsequent `seed_base_permissions` migration adds the business permissions and role grants. SUPERADMIN receives only the tenant-management permissions listed in the access matrix; there is no implicit bypass.
+
+The global authorization guard denies controller routes without an explicit access policy. Mark public routes with `@Public()`, account routes requiring an active session with `@Authenticated()`, and protected routes with `@RequirePermission('permission.code')`. The guard reads the current active user and grants from the database on each protected request. Account actions have no permission records.
+
+Permissions ending in `.own` describe access to the user's own records; the guard checks the permission code only. When implementing these endpoints, enforce ownership and tenant isolation in the service/database query, and support the corresponding `.all` permission for administrators. No article, review, category, media, user-management or tenant-management endpoints exist yet, so those data-level checks still need to be implemented with those modules. Public pages and search should use `@Public()` when added.
+
+The configured database was inspected read-only during development: `users` and `tenants` have RLS enabled, neither had policies visible to the connected role, `users.role` was absent, and no `_prisma_migrations` table existed. `users` has checks for normalized email, nonblank name, and nonblank password hash. Reinspect the actual target and its policies, ownership, constraints and indexes before deployment; metadata may change or be hidden by privileges.
+
+Do not run `migrate deploy` directly against an unbaselined existing database. Back it up, generate a baseline reflecting its existing schema, compare and review the baseline SQL including constraints and RLS, and baseline it according to the Prisma migration documentation linked above. The existing `add_user_role` migration must run before the RBAC migration when the role column is absent. Rehearse the entire sequence on a representative isolated copy, verify old role and null mappings, tenants, constraints and policies, and coordinate the database migration with application deployment. Do not proceed if the baseline or checks cannot be verified.
+
+After the migration and updated application are deployed, enter `SUPERADMIN_EMAIL`, `SUPERADMIN_NAME` and `SUPERADMIN_PASSWORD` in the local ignored `.env` file. Restrict access to this file and remove the password from it after use. From the backend directory run:
+
+```powershell
+npm run superadmin:create
+```
+
+The command uses `DATABASE_URL`, creates an active account with an Argon2 password hash and explicit SUPERADMIN role, and refuses to change an existing account with the same email. It does not apply migrations. Do not put passwords in command-line arguments or shell history. Verify login and the stored role after creation.
+
+Rollback requires stopping role writes and restoring a compatible application and database together. Before reconstructing the old enum column, verify that every role code in use is one of `SUPERADMIN`, `ADMIN` or `EDITOR`; stop if any cannot be represented. Preserve nulls and validate all mappings, constraints, RLS and policies on an isolated copy. If safe reconstruction cannot be verified, use a tested database backup and a coordinated recovery plan. Do not automatically remove newly created users.
 
 ### Create and apply migrations
 

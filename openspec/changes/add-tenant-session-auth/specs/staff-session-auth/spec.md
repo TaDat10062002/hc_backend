@@ -31,6 +31,15 @@ Hệ thống MUST xác thực nhân sự bằng email và mật khẩu, và ch�
 ### Requirement: Thời hạn session lưu trong Redis
 Session đã xác thực MUST được lưu trong Redis và hết hạn sau 7 ngày không có request đủ điều kiện. Request sử dụng session hợp lệ hiện có MUST gia hạn thời hạn của cookie và session trong Redis thêm 7 ngày tính từ request đó.
 
+#### Scenario: Lưu danh tính vào session Redis
+- **WHEN** tài khoản đăng nhập thành công
+- **THEN** session trong Redis chứa `userId`, `tenantId`, role và `permissions`; tenant hoặc role không có được lưu là null
+- **AND** `permissions` ánh xạ mỗi mã quyền trong danh mục sang `true` khi role được cấp quyền đó và `false` khi không được cấp
+
+#### Scenario: Tài khoản không có role
+- **WHEN** tài khoản không được cấp role đăng nhập thành công
+- **THEN** role trong session là null và mọi quyền trong danh mục có giá trị `false` trong `permissions`
+
 #### Scenario: Hoạt động gia hạn session hiện có
 - **WHEN** một request đến ứng dụng với session hợp lệ và chưa hết hạn
 - **THEN** response gia hạn cookie của session và thời hạn session được lưu thêm 7 ngày
@@ -45,6 +54,10 @@ Hệ thống MUST cung cấp danh tính hiện tại của nhân sự đã xác 
 #### Scenario: Lấy danh tính hiện tại
 - **WHEN** request với session hợp lệ yêu cầu danh tính hiện tại
 - **THEN** hệ thống trả về danh tính tài khoản, role được cấp rõ ràng và tenant liên kết
+
+#### Scenario: Đồng bộ thông tin session khi tài khoản thay đổi
+- **WHEN** request hợp lệ yêu cầu danh tính hiện tại và role, tenant, danh mục quyền hoặc quyền được cấp cho role trong PostgreSQL đã thay đổi
+- **THEN** hệ thống trả về thông tin danh tính hiện tại từ PostgreSQL và cập nhật role, `tenantId` cùng `permissions` tương ứng trong session Redis
 
 #### Scenario: Đăng xuất vô hiệu hóa session
 - **WHEN** nhân sự đã xác thực đăng xuất

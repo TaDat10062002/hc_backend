@@ -9,17 +9,20 @@ export class AuthRepository {
     return this.prisma.users.findUnique({ where: { email } });
   }
 
-  findIdentityById(userId: string) {
-    return this.prisma.users.findUnique({
+  async findIdentityById(userId: string) {
+    const user = await this.prisma.users.findUnique({
       where: { id: userId },
       select: {
         id: true,
         email: true,
         name: true,
         status: true,
-        role: true,
+        roles: { select: { code: true } },
         tenant_id: true,
       },
     });
+    if (!user) return null;
+    const { roles, ...identity } = user;
+    return { ...identity, role: roles?.code ?? null };
   }
 }
