@@ -10,6 +10,6 @@ import { SessionService } from './session.service.js';
   imports: [PrismaModule, RedisModule],
   controllers: [AuthController],
   providers: [AuthRepository, AuthService, SessionService],
-  exports: [SessionService],
+  exports: [AuthService, SessionService],
 })
 export class AuthModule {}

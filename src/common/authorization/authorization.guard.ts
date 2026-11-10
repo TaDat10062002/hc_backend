@@ -8,6 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { AuthService } from '../../modules/auth/auth.service.js';
 import { ACCESS_KEY, type AccessPolicy } from './authorization.decorators.js';
 
 @Injectable()
@@ -15,6 +16,7 @@ export class AuthorizationGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly prisma: PrismaService,
+    private readonly auth: AuthService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -29,6 +31,11 @@ export class AuthorizationGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
     const userId = request.session?.userId;
     if (!userId) throw new UnauthorizedException('Session is invalid');
+
+    if ('cachedIdentity' in policy) {
+      await this.auth.cachedCurrentUser(userId);
+      return true;
+    }
 
     const user = await this.prisma.users.findUnique({
       where: { id: userId },

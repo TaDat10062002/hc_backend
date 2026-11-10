@@ -2,6 +2,9 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';
+import { RedisService } from '../redis/redis.service.js';
+
+const IDENTITY_CACHE_TTL_SECONDS = 60;
 
 interface SessionContext {
   session?: Session & Partial<SessionData>;
@@ -9,7 +12,10 @@ interface SessionContext {
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly repository: AuthRepository) {}
+  constructor(
+    private readonly repository: AuthRepository,
+    private readonly redis: RedisService,
+  ) {}
 
   async login(email: string, password: string, context: SessionContext) {
     const session = context.session;
@@ -17,6 +23,7 @@ export class AuthService {
       throw new UnauthorizedException('Session is unavailable');
     }
     const userId = await this.authenticate(email, password);
+    const identity = await this.currentUser(userId);
     await new Promise<void>((resolve, reject) => {
       session.regenerate((error) => (error ? reject(error) : resolve()));
     });
@@ -26,17 +33,28 @@ export class AuthService {
       throw new UnauthorizedException('Session is unavailable');
     }
     newSession.userId = userId;
+    newSession.tenantId = identity.tenantId;
+    newSession.role = identity.role;
+    newSession.permissions = identity.permissions;
     await new Promise<void>((resolve, reject) => {
       newSession.save((error) => (error ? reject(error) : resolve()));
     });
-    return this.currentUser(userId);
+    return identity;
   }
 
   async currentSession(context: SessionContext) {
     if (!context.session?.userId) {
       throw new UnauthorizedException('Session is invalid');
     }
-    return this.currentUser(context.session.userId);
+    const session = context.session;
+    const identity = await this.cachedCurrentUser(session.userId!);
+    session.tenantId = identity.tenantId;
+    session.role = identity.role;
+    session.permissions = identity.permissions;
+    await new Promise<void>((resolve, reject) => {
+      session.save((error) => (error ? reject(error) : resolve()));
+    });
+    return identity;
   }
 
   async logout(context: SessionContext): Promise<void> {
@@ -73,5 +91,18 @@ export class AuthService {
       throw new UnauthorizedException('Session is invalid');
     }
     return user;
+  }
+
+  async cachedCurrentUser(userId: string) {
+    const key = `auth:identity:${userId}`;
+    const cached = await this.redis.client.get(key);
+    if (cached) {
+      return JSON.parse(cached) as Awaited<ReturnType<AuthService['currentUser']>>;
+    }
+    const identity = await this.currentUser(userId);
+    await this.redis.client.set(key, JSON.stringify(identity), {
+      EX: IDENTITY_CACHE_TTL_SECONDS,
+    });
+    return identity;
   }
 }

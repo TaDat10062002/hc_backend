@@ -13,6 +13,7 @@ import { SESSION_COOKIE_NAME } from './session.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import {
   Authenticated,
+  CachedIdentity,
   Public,
 } from '../../common/authorization/authorization.decorators.js';
 import {
@@ -46,7 +47,7 @@ export class AuthController {
   }
 
   @Get('me')
-  @Authenticated()
+  @CachedIdentity()
   @ApiOperation({ summary: 'Lấy thông tin tài khoản của phiên hiện tại' })
   @ApiCookieAuth('helpcenter.sid')
   @ApiOkResponse({ description: 'Thông tin tài khoản hiện tại.' })

@@ -11,7 +11,7 @@
 - [x] 2.2 Triển khai đăng nhập nhân sự bằng email và mật khẩu với mật khẩu đã băm hiện có và Argon2, tạo lại session ID khi đăng nhập thành công; xác minh kết quả với tài khoản hợp lệ, thông tin không hợp lệ và tài khoản không hoạt động.
 - [x] 2.3 Triển khai xem danh tính của session hiện tại từ dữ liệu tài khoản hiện tại, gồm role được lưu rõ ràng và tenant liên kết, cùng chức năng đăng xuất; xác minh thông tin role và tenant được trả đúng, đăng xuất xóa session trong Redis, xóa cookie và ngăn dùng lại session ID đó.
 - [x] 2.4 Viết tài liệu về cấu hình Redis và session, cookie và proxy, giới hạn triển khai và thời hạn không hoạt động; xác minh cấu hình mẫu không chứa secret thực.
-- [ ] 2.5 Lưu `userId`, `tenantId`, role và `permissions` trong session Redis khi đăng nhập; ánh xạ từng mã quyền trong danh mục thành boolean theo quyền được cấp, kể cả trường hợp tenant hoặc role null. Khi lấy danh tính hiện tại, đồng bộ tenant, role và permissions từ PostgreSQL nếu thay đổi. Kiểm thử nội dung session, các giá trị true/false và việc đồng bộ; giữ nguyên guard kiểm tra quyền từ PostgreSQL và hành vi xử lý tài khoản không hoạt động, lỗi Redis.
+- [x] 2.5 Lưu `userId`, `tenantId`, role và `permissions` trong session Redis khi đăng nhập; ánh xạ từng mã quyền trong danh mục thành boolean theo quyền được cấp, kể cả trường hợp tenant hoặc role null. Khi lấy danh tính hiện tại, đồng bộ tenant, role và permissions từ PostgreSQL nếu thay đổi. Kiểm thử nội dung session, các giá trị true/false và việc đồng bộ; giữ nguyên guard kiểm tra quyền từ PostgreSQL và hành vi xử lý tài khoản không hoạt động, lỗi Redis.
 
 ## 3. Tích hợp
 

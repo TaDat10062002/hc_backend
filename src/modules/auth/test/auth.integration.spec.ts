@@ -61,9 +61,25 @@ redisSuite('Redis-backed authentication', () => {
           }) => {
             if (where.id !== user.id && where.email !== user.email) return null;
             if (!select) return user;
-            const { password_hash: _passwordHash, ...identity } = user;
-            return identity;
+            const { password_hash: _passwordHash, role, ...identity } = user;
+            return {
+              ...identity,
+              roles: role
+                ? {
+                    code: role,
+                    role_permissions: [
+                      { permissions: { code: 'article.create' } },
+                    ],
+                  }
+                : null,
+            };
           },
+        },
+        permissions: {
+          findMany: async () => [
+            { code: 'article.create' },
+            { code: 'article.publish' },
+          ],
         },
       })
       .compile();
@@ -95,19 +111,41 @@ redisSuite('Redis-backed authentication', () => {
       .expect(200);
     expect(login.body.role).toBeNull();
     expect(login.body.tenant_id).toBeNull();
+    expect(login.body.permissions).toEqual({
+      'article.create': false,
+      'article.publish': false,
+    });
     expect(login.body.password_hash).toBeUndefined();
     expect(String(login.headers['set-cookie'])).toContain('HttpOnly');
     const originalCookie = login.headers['set-cookie'];
 
     const keys = await redis.keys('sess:*');
     expect(keys).toHaveLength(1);
+    expect(JSON.parse((await redis.get(keys[0]))!)).toMatchObject({
+      userId: user.id,
+      tenantId: null,
+      role: null,
+      permissions: { 'article.create': false, 'article.publish': false },
+    });
     expect(await redis.ttl(keys[0])).toBeGreaterThan(604000);
     await redis.expire(keys[0], 30);
+
     user.role = 'EDITOR';
     user.tenant_id = 'tenant-1';
 
     const me = await agent.get('/auth/me').expect(200);
-    expect(me.body).toMatchObject({ role: 'EDITOR', tenant_id: 'tenant-1' });
+    expect(me.body).toMatchObject({
+      id: user.id,
+      role: 'EDITOR',
+      tenant_id: 'tenant-1',
+      tenantId: 'tenant-1',
+      permissions: { 'article.create': true, 'article.publish': false },
+    });
+    expect(JSON.parse((await redis.get(keys[0]))!)).toMatchObject({
+      tenantId: 'tenant-1',
+      role: 'EDITOR',
+      permissions: { 'article.create': true, 'article.publish': false },
+    });
     expect(me.headers['set-cookie']).toBeDefined();
     expect(await redis.ttl(keys[0])).toBeGreaterThan(604000);
 
