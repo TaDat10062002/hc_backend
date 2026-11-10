@@ -3,7 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
-import { PrismaService } from '../../prisma/prisma.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
 import { Authenticated, CachedIdentity, Public, RequirePermission } from './authorization.decorators.js';
 import { AuthorizationGuard } from './authorization.guard.js';
 import { AuthService } from '../../modules/auth/auth.service.js';

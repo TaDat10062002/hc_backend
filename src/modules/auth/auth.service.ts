@@ -2,7 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { hash, verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';
-import { RedisService } from '../redis/redis.service.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 
 const IDENTITY_CACHE_TTL_SECONDS = 60;
 

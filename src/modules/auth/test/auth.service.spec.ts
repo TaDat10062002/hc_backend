@@ -3,7 +3,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import type { Session, SessionData } from 'express-session';
 import type { AuthRepository } from '../auth.repository.js';
 import { AuthService } from '../auth.service.js';
-import type { RedisService } from '../../redis/redis.service.js';
+import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
 
 describe('AuthService', () => {
   const findByEmail = vi.fn();

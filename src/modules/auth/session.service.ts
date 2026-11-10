@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { RedisStore } from 'connect-redis';
 import session from 'express-session';
-import { RedisService } from '../redis/redis.service.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 
 export const SESSION_COOKIE_NAME = 'helpcenter.sid';
 const SESSION_MAX_AGE = 7 * 24 * 60 * 60 * 1000;

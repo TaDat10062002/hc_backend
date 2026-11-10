@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { PrismaService } from '../../prisma/prisma.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
 import { AuthService } from '../../modules/auth/auth.service.js';
 import { ACCESS_KEY, type AccessPolicy } from './authorization.decorators.js';
 

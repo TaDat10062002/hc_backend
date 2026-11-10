@@ -2,9 +2,9 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { hash } from 'argon2';
 import { createHash, randomBytes } from 'node:crypto';
-import nodemailer from 'nodemailer';
+import { EmailService } from '../../infrastructure/email/email.service.js';
 import { AuthRepository } from './auth.repository.js';
-import { RedisService } from '../redis/redis.service.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 
 const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
@@ -15,6 +15,7 @@ export class PasswordResetService {
     private readonly repository: AuthRepository,
     private readonly redis: RedisService,
     private readonly config: ConfigService,
+    private readonly email: EmailService,
   ) {}
 
   async request(email: string) {
@@ -43,17 +44,14 @@ export class PasswordResetService {
     url.searchParams.set('token', token);
     await this.redis.client.set(key, user.id, { EX: 900 });
     try {
-      await nodemailer
-        .createTransport({
-          service: 'gmail',
-          auth: { user: gmailUser, pass: gmailPassword },
-        })
-        .sendMail({
-          from: gmailUser,
+      await this.email.send(
+        { user: gmailUser, password: gmailPassword },
+        {
           to: user.email,
           subject: 'Đặt lại mật khẩu Helpcenter',
           text: `Mở liên kết sau để đặt lại mật khẩu (có hiệu lực 15 phút): ${url.toString()}`,
-        });
+        },
+      );
     } catch {
       await this.redis.client.del(key);
     }

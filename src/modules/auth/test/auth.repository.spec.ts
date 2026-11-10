@@ -1,4 +1,4 @@
-import type { PrismaService } from '../../../prisma/prisma.service.js';
+import type { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
 import { AuthRepository } from '../auth.repository.js';
 
 describe('AuthRepository identity', () => {

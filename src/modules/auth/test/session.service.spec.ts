@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import express from 'express';
 import request from 'supertest';
-import type { RedisService } from '../../redis/redis.service.js';
+import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { SessionService } from '../session.service.js';
 
 describe('rolling sessions', () => {

@@ -2,14 +2,15 @@ import { hash, verify } from 'argon2';
 import nodemailer from 'nodemailer';
 import type { ConfigService } from '@nestjs/config';
 import type { AuthRepository } from '../auth.repository.js';
-import type { RedisService } from '../../redis/redis.service.js';
+import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { PasswordResetService } from '../password-reset.service.js';
+import { EmailService } from '../../../infrastructure/email/email.service.js';
 
 describe('PasswordResetService', () => {
   const repository = { findByEmail: vi.fn(), findById: vi.fn(), updatePassword: vi.fn() };
   const client = { eval: vi.fn(), set: vi.fn(), getDel: vi.fn(), del: vi.fn() };
   const config = { get: (key: string) => ({ GMAIL_USER: 'sender@gmail.com', GMAIL_APP_PASSWORD: 'secret', PASSWORD_RESET_URL: 'https://example.com/reset' })[key] };
-  const service = new PasswordResetService(repository as unknown as AuthRepository, { client } as unknown as RedisService, config as ConfigService);
+  const service = new PasswordResetService(repository as unknown as AuthRepository, { client } as unknown as RedisService, config as ConfigService, new EmailService());
   const sendMail = vi.fn();
 
   beforeEach(() => {
@@ -23,6 +24,7 @@ describe('PasswordResetService', () => {
     expect(await service.request('user@example.com')).toEqual({ success: true });
     expect(await service.request('user@example.com')).toEqual({ success: true });
     const message = sendMail.mock.calls[0][0];
+    expect(message).toMatchObject({ from: 'sender@gmail.com', to: 'user@example.com', subject: 'Đặt lại mật khẩu Helpcenter' });
     const token = new URL(message.text.match(/https:\/\/\S+/)[0]).searchParams.get('token');
     expect(token).toMatch(/^[a-f0-9]{64}$/);
     expect(client.set).toHaveBeenCalledWith(expect.stringMatching(/^auth:reset:token:[a-f0-9]{64}$/), 'user-1', { EX: 900 });
@@ -36,7 +38,16 @@ describe('PasswordResetService', () => {
     expect(await service.request('user@example.com')).toEqual({ success: true });
     expect(repository.findByEmail).not.toHaveBeenCalled();
     expect(await service.request('user@example.com')).toEqual({ success: true });
-    expect(client.del).toHaveBeenCalledOnce();
+    expect(client.del).toHaveBeenCalledWith(client.set.mock.calls[0][0]);
+  });
+
+  it('checks Gmail and reset URL configuration before the rate limit', async () => {
+    for (const missing of ['GMAIL_USER', 'GMAIL_APP_PASSWORD', 'PASSWORD_RESET_URL']) {
+      const incompleteConfig = { get: (key: string) => key === missing ? undefined : config.get(key) };
+      const reset = new PasswordResetService(repository as unknown as AuthRepository, { client } as unknown as RedisService, incompleteConfig as ConfigService, new EmailService());
+      await expect(reset.request('user@example.com')).rejects.toThrow('Gmail and password reset URL configuration is required');
+      expect(client.eval).not.toHaveBeenCalled();
+    }
   });
 
   it('consumes a valid token once and rejects expired or reused tokens', async () => {
