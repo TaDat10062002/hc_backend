@@ -35,32 +35,16 @@ model users {
   avatar_url        String?
   roles             roles?      @relation(fields: [role_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([id, tenant_id])
 }
 
 model roles {
-  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code             String             @unique
-  name             String
-  description      String?
-  role_permissions role_permissions[]
-  users            users[]
-}
-
-model permissions {
-  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code             String             @unique
-  name             String
-  description      String?
-  role_permissions role_permissions[]
-}
-
-model role_permissions {
-  role_id       String      @db.Uuid
-  permission_id String      @db.Uuid
-  permissions   permissions @relation(fields: [permission_id], references: [id], onUpdate: NoAction)
-  roles         roles       @relation(fields: [role_id], references: [id], onUpdate: NoAction)
-
-  @@id([role_id, permission_id])
+  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String  @unique
+  name        String
+  description String?
+  users       users[]
 }
 
 enum tenant_status {

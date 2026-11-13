@@ -76,13 +76,13 @@ The `add_user_role` migration only creates the `user_role` enum and adds a nulla
 
 An authorized operator must explicitly assign each approved role (`SUPERADMIN`, `ADMIN`, or `EDITOR`) through an approved database administration process. Check the intended account and tenant before assigning a role; do not infer `SUPERADMIN` from a null `tenant_id`. This project does not yet provide a role management endpoint.
 
-### RBAC foundation and superadmin bootstrap
+### Vai trò và superadmin bootstrap
 
-The `add-rbac-superadmin-foundation` change replaces the nullable enum with a nullable role reference and adds role, permission, and role-permission tables. The subsequent `seed_base_permissions` migration adds the business permissions and role grants. SUPERADMIN receives only the tenant-management permissions listed in the access matrix; there is no implicit bypass.
+Role được lưu cho tài khoản và dùng để xác định SUPERADMIN. Chưa triển khai phân quyền thao tác theo mã quyền; `permissions` trong `/api/v1/auth/me` và session hiện là `{}`.
 
-The global authorization guard denies controller routes without an explicit access policy. Mark public routes with `@Public()`, account routes requiring an active session with `@Authenticated()`, and protected routes with `@RequirePermission('permission.code')`. The guard reads the current active user and grants from the database on each protected request. Account actions have no permission records.
+Chưa có lớp authorization hoặc decorator kiểm tra vai trò/quyền. Các API tài khoản vẫn xác minh session trong dịch vụ auth khi cần.
 
-Permissions ending in `.own` describe access to the user's own records; the guard checks the permission code only. When implementing these endpoints, enforce ownership and tenant isolation in the service/database query, and support the corresponding `.all` permission for administrators. No article, review, category, media, user-management or tenant-management endpoints exist yet, so those data-level checks still need to be implemented with those modules. Public pages and search should use `@Public()` when added.
+Danh mục 36 mã trong `system_permissions` chỉ phục vụ checkbox tạo gói; các mã `.own`, `.all`, quyền category và section chưa được guard hay nghiệp vụ thực thi. Khi các module tương ứng được xây dựng, quyền truy cập dữ liệu phải được thiết kế riêng.
 
 The configured database was inspected read-only during development: `users` and `tenants` have RLS enabled, neither had policies visible to the connected role, `users.role` was absent, and no `_prisma_migrations` table existed. `users` has checks for normalized email, nonblank name, and nonblank password hash. Reinspect the actual target and its policies, ownership, constraints and indexes before deployment; metadata may change or be hidden by privileges.
 
@@ -145,6 +145,14 @@ Configure `REDIS_URL` and a long random `SESSION_SECRET` in the runtime environm
 Staff can send `POST /api/v1/auth/login` with `{ "email": "...", "password": "..." }`, retrieve the current identity with `GET /api/v1/auth/me`, and invalidate the session with `POST /api/v1/auth/logout`. Login regenerates the session identifier. The identity response includes the current explicit `role` and `tenantId`, which can be null; role and tenant authorization are not implemented by these endpoints.
 
 Mọi response JSON dùng `{ "success": boolean, "data": ..., "message": string }`. Khi không cần trả dữ liệu, `data` là `null`; lỗi xác thực có `success: false` và `data: null`. Lỗi validation đặt danh sách `errors` trong `data`. `login`, `forgot-password`, `reset-password`, `update-password` và `logout` không trả thông tin tài khoản trong `data`. `update-profile` chỉ trả `name` và `avatar_url`. Chỉ `GET /api/v1/auth/me` trả danh tính gồm `id`, `email`, `name`, `avatar_url`, `tenantId`, `role` và `permissions`.
+
+### Danh mục quyền hệ thống cho giao diện tạo gói
+
+`GET /api/v1/system-permissions` trả toàn bộ 36 quyền từ bảng `system_permissions`, theo thứ tự hiển thị, không có bộ lọc hoặc phân trang. Không có API tạo, sửa hoặc xóa danh mục. Hiện API chưa có kiểm tra vai trò/quyền; việc giới hạn cho SUPERADMIN sẽ được triển khai khi hệ thống có authorization.
+
+Mỗi phần tử của `data` có dạng `{ "code": "category.delete", "name": "Xóa mềm category", "description": "Mục quyền xóa mềm category", "groupCode": "category", "displayOrder": 80 }`. UI dùng `code` làm giá trị checkbox và `groupCode` để gom nhóm: `user`, `category`, `section`, `article`, `review`, `media`, `settings`, `child_tenant`. Nhóm nội dung phản ánh cấu trúc dự kiến `category → section → article`.
+
+36 mã này hiện chỉ được lưu và trả về cho giao diện chọn quyền khi tạo gói. Việc chọn hoặc nhận một mã chưa thực thi quyền tương ứng; các thao tác xóa mềm, khôi phục và các chức năng nội dung chưa được triển khai bởi danh mục này.
 
 ### Hồ sơ và mật khẩu
 

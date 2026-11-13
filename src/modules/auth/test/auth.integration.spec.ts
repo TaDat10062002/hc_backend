@@ -66,21 +66,10 @@ redisSuite('Redis-backed authentication', () => {
             return {
               ...identity,
               roles: role
-                ? {
-                    code: role,
-                    role_permissions: [
-                      { permissions: { code: 'article.create' } },
-                    ],
-                  }
+                ? { code: role }
                 : null,
             };
           },
-        },
-        permissions: {
-          findMany: async () => [
-            { code: 'article.create' },
-            { code: 'article.publish' },
-          ],
         },
       })
       .compile();
@@ -123,7 +112,7 @@ redisSuite('Redis-backed authentication', () => {
       userId: user.id,
       tenantId: null,
       role: null,
-      permissions: { 'article.create': false, 'article.publish': false },
+      permissions: {},
     });
     expect(await redis.ttl(keys[0])).toBeGreaterThan(604000);
     await redis.expire(keys[0], 30);
@@ -136,14 +125,14 @@ redisSuite('Redis-backed authentication', () => {
       id: user.id,
       role: 'EDITOR',
       tenantId: 'tenant-1',
-      permissions: { 'article.create': true, 'article.publish': false },
+      permissions: {},
     });
     expect(me.body.data).not.toHaveProperty('tenant_id');
     expect(me.body.data).not.toHaveProperty('status');
     expect(JSON.parse((await redis.get(keys[0]))!)).toMatchObject({
       tenantId: 'tenant-1',
       role: 'EDITOR',
-      permissions: { 'article.create': true, 'article.publish': false },
+      permissions: {},
     });
     expect(me.headers['set-cookie']).toBeDefined();
     expect(await redis.ttl(keys[0])).toBeGreaterThan(604000);

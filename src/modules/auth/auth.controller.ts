@@ -21,11 +21,6 @@ import {
 import { PasswordResetService } from './password-reset.service.js';
 import { ResponseMessage } from '../../common/response/response-message.decorator.js';
 import {
-  Authenticated,
-  CachedIdentity,
-  Public,
-} from '../../common/authorization/authorization.decorators.js';
-import {
   ApiBadRequestResponse,
   ApiCookieAuth,
   ApiOkResponse,
@@ -43,7 +38,6 @@ export class AuthController {
   ) {}
 
   @Post('login')
-  @Public()
   @HttpCode(200)
   @ApiOperation({ summary: 'Đăng nhập và tạo phiên làm việc' })
   @ApiOkResponse({
@@ -60,7 +54,6 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  @Public()
   @HttpCode(200)
   @ApiOperation({ summary: 'Yêu cầu liên kết đặt lại mật khẩu' })
   @ResponseMessage('Nếu tài khoản hợp lệ, liên kết đặt lại mật khẩu sẽ được gửi')
@@ -69,7 +62,6 @@ export class AuthController {
   }
 
   @Post('reset-password')
-  @Public()
   @HttpCode(200)
   @ApiOperation({ summary: 'Đặt lại mật khẩu bằng liên kết' })
   @ResponseMessage('Đặt lại mật khẩu thành công')
@@ -78,7 +70,6 @@ export class AuthController {
   }
 
   @Get('me')
-  @CachedIdentity()
   @ApiOperation({ summary: 'Lấy thông tin tài khoản của phiên hiện tại' })
   @ApiCookieAuth('helpcenter.sid')
   @ApiOkResponse({ description: 'Thông tin tài khoản hiện tại.' })
@@ -100,7 +91,6 @@ export class AuthController {
   }
 
   @Patch('update-profile')
-  @Authenticated()
   @ApiCookieAuth('helpcenter.sid')
   @ApiOperation({ summary: 'Cập nhật hồ sơ cá nhân' })
   @ResponseMessage('Cập nhật hồ sơ thành công')
@@ -110,7 +100,6 @@ export class AuthController {
   }
 
   @Patch('update-password')
-  @Authenticated()
   @ApiCookieAuth('helpcenter.sid')
   @ApiOperation({ summary: 'Đổi mật khẩu và kết thúc phiên hiện tại' })
   @ResponseMessage('Đổi mật khẩu thành công, vui lòng đăng nhập lại')
@@ -124,7 +113,6 @@ export class AuthController {
   }
 
   @Post('logout')
-  @Authenticated()
   @HttpCode(200)
   @ApiOperation({ summary: 'Đăng xuất và hủy phiên hiện tại' })
   @ApiCookieAuth('helpcenter.sid')
