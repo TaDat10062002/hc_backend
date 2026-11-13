@@ -1,35 +1,56 @@
 import { type INestApplication } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { SuccessResponseInterceptor } from '../../common/response/success-response.interceptor.js';
 import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 import { SystemPermissionsController } from './system-permissions.controller.js';
+import { SystemPermissionsService } from './system-permissions.service.js';
+import { SystemPermissionsRepository } from './system-permissions.repository.js';
 
 describe('GET /api/v1/system-permissions', () => {
   let app: INestApplication;
   const findMany = vi.fn();
+  const findUnique = vi.fn();
+  const get = vi.fn();
+  const set = vi.fn();
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [SystemPermissionsController],
       providers: [
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
+        SystemPermissionsService,
+        SystemPermissionsRepository,
         {
           provide: PrismaService,
           useValue: {
+            users: { findUnique },
             system_permissions: { findMany },
           },
         },
+        { provide: RedisService, useValue: { client: { get, set } } },
       ],
     }).compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      if (req.get('x-test-session'))
+        req.session = { userId: 'user-1' } as Request['session'];
+      next();
+    });
     await app.init();
   });
 
   beforeEach(() => {
     findMany.mockReset();
+    findUnique.mockReset();
+    get.mockReset();
+    set.mockReset();
+    get.mockResolvedValue(null);
+    findUnique.mockResolvedValue({ status: 'ACTIVE', roles: { code: 'SUPERADMIN' } });
   });
 
   afterAll(async () => {
@@ -48,6 +69,7 @@ describe('GET /api/v1/system-permissions', () => {
 
     const response = await request(app.getHttpServer())
       .get('/api/v1/system-permissions')
+      .set('x-test-session', '1')
       .expect(200);
 
     expect(findMany).toHaveBeenCalledExactlyOnceWith({
@@ -62,8 +84,45 @@ describe('GET /api/v1/system-permissions', () => {
         groupCode: row.group_code,
         displayOrder: row.display_order,
       })),
-      message: 'Lấy danh mục quyền thành công',
+      message: 'System permission catalog retrieved successfully',
     });
+    expect(set).toHaveBeenCalledWith(
+      'system-permissions:catalog:v2',
+      JSON.stringify({ permissions: response.body.data }, null, 2),
+      { EX: 86400 },
+    );
+  });
+
+  it('serves a cached catalog without reading the permission table', async () => {
+    const catalog = [{ code: 'article.create', name: 'Tạo bài viết', description: 'Tạo bài viết', groupCode: 'article', displayOrder: 150 }];
+    get.mockResolvedValue(JSON.stringify({ permissions: catalog }, null, 2));
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/system-permissions')
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(response.body.data).toEqual(catalog);
+    expect(findUnique).toHaveBeenCalledOnce();
+    expect(findMany).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('allows only an active SUPERADMIN session', async () => {
+    const missingSession = await request(app.getHttpServer()).get('/api/v1/system-permissions').expect(401);
+    expect(missingSession.body.message).toBe('Sign in to view the system permission catalog.');
+    findUnique.mockResolvedValueOnce(null);
+    const missingUser = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(401);
+    expect(missingUser.body.message).toBe('Your session is no longer valid. Please sign in again.');
+    findUnique.mockResolvedValueOnce({ status: 'INACTIVE', roles: { code: 'SUPERADMIN' } });
+    const inactiveUser = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(401);
+    expect(inactiveUser.body.message).toBe('Your account is inactive. Please contact an administrator.');
+    findUnique.mockResolvedValueOnce({ status: 'ACTIVE', roles: null });
+    const noRole = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(403);
+    expect(noRole.body.message).toBe('Only SUPERADMIN accounts can view the system permission catalog.');
+    findUnique.mockResolvedValueOnce({ status: 'ACTIVE', roles: { code: 'ADMIN' } });
+    const otherRole = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(403);
+    expect(otherRole.body.message).toBe('Only SUPERADMIN accounts can view the system permission catalog.');
+    expect(findMany).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
   });
 
   it('exposes no write routes', async () => {

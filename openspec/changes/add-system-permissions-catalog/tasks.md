@@ -8,12 +8,14 @@
 
 ## 2. Phạm vi truy cập hiện tại
 
-- [x] 2.1 Gỡ authorization cũ và không gắn kiểm tra vai trò/quyền vào GET; xác nhận build và các API tài khoản vẫn kiểm tra session trong dịch vụ auth khi cần.
+- [x] 2.1 Gỡ authorization cũ và kiểm tra session, trạng thái ACTIVE, role SUPERADMIN ngay tại GET; xác nhận 401/403 tương ứng và không thêm guard toàn cục.
 
 ## 3. API đọc danh mục
 
 - [x] 3.1 Thêm module và duy nhất GET `/api/v1/system-permissions`, trả mảng phẳng đủ trường, đúng thứ tự và response chung; kiểm thử đủ 36 quyền, không phân trang và không có route ghi.
 - [x] 3.2 Cập nhật tài liệu API về endpoint, nhóm checkbox và cấu trúc `category → section → article`; xác nhận tài liệu ghi rõ 36 mã chỉ được lưu và trả về, chưa có hành vi chức năng hoặc áp dụng quyền tương ứng.
+- [x] 3.3 Cache danh mục trong Redis 24 giờ sau khi xác minh SUPERADMIN; kiểm thử cache hit không đọc bảng quyền, cache miss ghi Redis và ghi rõ cách làm mới cache trong tài liệu.
+- [x] 3.4 Tách module theo controller → service → repository; xác nhận controller chỉ nhận request, service xử lý kiểm tra vai trò/cache, repository truy vấn Prisma và API giữ nguyên response qua test.
 
 ## 4. Kiểm tra tích hợp
 

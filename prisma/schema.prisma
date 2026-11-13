@@ -47,6 +47,14 @@ model roles {
   users       users[]
 }
 
+model system_permissions {
+  code          String @id @db.VarChar(100)
+  name          String @db.VarChar(150)
+  description   String @db.Text
+  group_code    String @db.VarChar(40)
+  display_order Int    @unique
+}
+
 enum tenant_status {
   ACTIVE
   INACTIVE

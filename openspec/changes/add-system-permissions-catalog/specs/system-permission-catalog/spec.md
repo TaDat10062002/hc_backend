@@ -60,19 +60,34 @@ Danh mục MUST nhóm các quyền nội dung theo cấu trúc chức năng `cat
 - **THEN** danh sách có riêng `category.delete`, `category.restore`, `section.delete` và `section.restore` với tên, mô tả ngắn và nhóm hiển thị tương ứng
 
 ### Requirement: API đọc toàn bộ danh mục
-Hệ thống MUST cung cấp `GET /api/v1/system-permissions` để UI SUPERADMIN lấy danh mục. API MUST trả toàn bộ bản ghi, không phân trang hay lọc, theo thứ tự nhóm và thứ tự hiển thị ổn định, trong hợp đồng response chung `{ success, data, message }`. Change này chưa kiểm tra vai trò hoặc quyền người gọi.
+Hệ thống MUST cung cấp `GET /api/v1/system-permissions` cho tài khoản SUPERADMIN đang hoạt động với session hợp lệ. API MUST trả toàn bộ bản ghi, không phân trang hay lọc, theo thứ tự nhóm và thứ tự hiển thị ổn định, trong hợp đồng response chung `{ success, data, message }`.
 
 #### Scenario: SUPERADMIN lấy danh sách
-- **WHEN** client gọi GET để lấy danh mục
+- **WHEN** tài khoản SUPERADMIN đang hoạt động gọi GET với session hợp lệ
 - **THEN** `data` là mảng 36 phần tử; mỗi phần tử có `code`, `name`, `description`, `groupCode`, `displayOrder` và kết quả được sắp xếp ổn định
 
 #### Scenario: Danh sách không phụ thuộc quyền đang được cấp
 - **WHEN** quyền trong bảng phân quyền vai trò hiện có thay đổi
 - **THEN** GET vẫn trả đầy đủ 36 bản ghi của danh mục quyền gốc
 
-#### Scenario: Chưa có authorization
-- **WHEN** request GET không có session hoặc vai trò SUPERADMIN
-- **THEN** API vẫn trả danh mục 36 quyền; việc giới hạn truy cập sẽ được bổ sung trong change phân quyền sau
+#### Scenario: Không có session hợp lệ
+- **WHEN** request GET thiếu session hợp lệ hoặc tài khoản không còn hoạt động
+- **THEN** API trả 401 và không trả danh mục
+
+#### Scenario: Vai trò không phải SUPERADMIN
+- **WHEN** tài khoản đang hoạt động có role khác SUPERADMIN hoặc không có role gọi GET
+- **THEN** API trả 403 và không trả danh mục
+
+### Requirement: Cache danh mục ít thay đổi
+Sau khi xác minh SUPERADMIN trên từng request, API MUST dùng Redis để cache danh sách quyền trong 24 giờ. Giá trị cache MUST là JSON dễ đọc có trường `permissions` chứa mảng quyền. Cache miss MUST đọc toàn bộ danh mục từ database và lưu kết quả; cache hit MUST trả cùng danh sách mà không đọc lại bảng quyền.
+
+#### Scenario: Cache hit
+- **WHEN** SUPERADMIN gọi GET và Redis có danh mục hợp lệ
+- **THEN** API trả danh mục từ Redis mà không truy vấn `system_permissions`
+
+#### Scenario: Cache miss
+- **WHEN** SUPERADMIN gọi GET và Redis chưa có danh mục
+- **THEN** API đọc `system_permissions`, trả kết quả và lưu vào Redis với TTL 24 giờ
 
 ### Requirement: Chỉ đọc danh mục
 Change này MUST chỉ cung cấp một endpoint GET cho danh mục quyền gốc. Các mã quyền trong danh mục MUST chỉ là dữ liệu hiển thị; change này MUST không thực thi chúng, không thay đổi quyền đã cấp cho vai trò, tenant hoặc session hiện có, và không triển khai thao tác xóa mềm/khôi phục thực tế.
