@@ -8,12 +8,14 @@ import { HttpExceptionFilter } from './common/filters/indext.js';
 import { SuccessResponseInterceptor } from './common/response/success-response.interceptor.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { SystemPermissionsModule } from './modules/system-permissions/system-permissions.module.js';
+import { PackagesModule } from './modules/packages/packages.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
     AuthModule,
     SystemPermissionsModule,
+    PackagesModule,
   ],
   controllers: [AppController],
   providers: [

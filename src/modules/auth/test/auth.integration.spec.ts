@@ -146,6 +146,27 @@ redisSuite('Redis-backed authentication', () => {
       .expect(401);
   });
 
+  it('keeps the session valid after the identity cache expires', async () => {
+    user.status = 'ACTIVE';
+    const agent = request.agent(app.getHttpServer());
+    await agent
+      .post('/auth/login')
+      .send({ email: user.email, password: 'correct-password' })
+      .expect(200);
+    await agent.get('/auth/me').expect(200);
+
+    const sessionKeys = await redis.keys('sess:*');
+    expect(sessionKeys).toHaveLength(1);
+    expect(await redis.exists(`auth:identity:${user.id}`)).toBe(1);
+    await redis.del(`auth:identity:${user.id}`);
+
+    const response = await agent.get('/auth/me').expect(200);
+    expect(response.body.data.id).toBe(user.id);
+    expect(await redis.exists(`auth:identity:${user.id}`)).toBe(1);
+    expect(await redis.ttl(sessionKeys[0])).toBeGreaterThan(604000);
+    await agent.post('/auth/logout').expect(200);
+  });
+
   it('does not create sessions for wrong passwords or inactive accounts', async () => {
     await request(app.getHttpServer())
       .post('/auth/login')

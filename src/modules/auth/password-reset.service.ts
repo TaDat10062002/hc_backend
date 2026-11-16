@@ -1,4 +1,5 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { authError, AuthErrorCode } from './auth-errors.js';
 import { ConfigService } from '@nestjs/config';
 import { hash } from 'argon2';
 import { createHash, randomBytes } from 'node:crypto';
@@ -63,10 +64,16 @@ export class PasswordResetService {
       `auth:reset:token:${digest(token)}`,
     );
     if (!userId)
-      throw new UnauthorizedException('Invalid or expired reset link');
+      throw authError(
+        AuthErrorCode.INVALID_RESET_LINK,
+        'Invalid or expired reset link',
+      );
     const user = await this.repository.findById(userId);
     if (!user || user.id !== userId || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Invalid or expired reset link');
+      throw authError(
+        AuthErrorCode.INVALID_RESET_LINK,
+        'Invalid or expired reset link',
+      );
     }
     const result = await this.repository.updatePassword(
       userId,
@@ -74,7 +81,10 @@ export class PasswordResetService {
       await hash(newPassword),
     );
     if (result.count !== 1)
-      throw new UnauthorizedException('Invalid or expired reset link');
+      throw authError(
+        AuthErrorCode.INVALID_RESET_LINK,
+        'Invalid or expired reset link',
+      );
     return { success: true };
   }
 }

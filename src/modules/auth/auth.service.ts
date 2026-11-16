@@ -1,4 +1,5 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { authError, AuthErrorCode } from './auth-errors.js';
 import { hash, verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';
@@ -20,7 +21,10 @@ export class AuthService {
   async login(email: string, password: string, context: SessionContext) {
     const session = context.session;
     if (!session) {
-      throw new UnauthorizedException('Session is unavailable');
+      throw authError(
+        AuthErrorCode.SESSION_UNAVAILABLE,
+        'Session is unavailable',
+      );
     }
     const userId = await this.authenticate(email, password);
     const identity = await this.currentUser(userId);
@@ -30,7 +34,10 @@ export class AuthService {
     // regenerate replaces the session on the context; use the new instance.
     const newSession = context.session;
     if (!newSession) {
-      throw new UnauthorizedException('Session is unavailable');
+      throw authError(
+        AuthErrorCode.SESSION_UNAVAILABLE,
+        'Session is unavailable',
+      );
     }
     newSession.userId = userId;
     newSession.tenantId = identity.tenantId;
@@ -44,7 +51,7 @@ export class AuthService {
 
   async currentSession(context: SessionContext) {
     if (!context.session?.userId) {
-      throw new UnauthorizedException('Session is invalid');
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     const session = context.session;
     const identity = await this.cachedCurrentUser(session.userId!);
@@ -60,7 +67,7 @@ export class AuthService {
   async logout(context: SessionContext): Promise<void> {
     const session = context.session;
     if (!session?.userId) {
-      throw new UnauthorizedException('Session is invalid');
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     await new Promise<void>((resolve, reject) => {
       session.destroy((error) => (error ? reject(error) : resolve()));
@@ -72,11 +79,12 @@ export class AuthService {
     data: { name?: string; avatar_url?: string | null },
   ) {
     const userId = context.session?.userId;
-    if (!userId) throw new UnauthorizedException('Session is invalid');
+    if (!userId)
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     await this.currentUser(userId);
     const result = await this.repository.updateProfile(userId, data);
     if (result.count !== 1)
-      throw new UnauthorizedException('Session is invalid');
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     await this.redis.client.del(`auth:identity:${userId}`);
     return this.currentUser(userId);
   }
@@ -87,10 +95,11 @@ export class AuthService {
     newPassword: string,
   ) {
     const userId = context.session?.userId;
-    if (!userId) throw new UnauthorizedException('Session is invalid');
+    if (!userId)
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     const user = await this.repository.findById(userId);
     if (!user || user.id !== userId || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Session is invalid');
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     let valid = false;
     try {
@@ -98,7 +107,11 @@ export class AuthService {
     } catch {
       valid = false;
     }
-    if (!valid) throw new UnauthorizedException('Invalid credentials');
+    if (!valid)
+      throw authError(
+        AuthErrorCode.INVALID_CURRENT_PASSWORD,
+        'Invalid credentials',
+      );
     const passwordHash = await hash(newPassword);
     const result = await this.repository.updatePassword(
       userId,
@@ -106,14 +119,14 @@ export class AuthService {
       passwordHash,
     );
     if (result.count !== 1)
-      throw new UnauthorizedException('Session is invalid');
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     await this.logout(context);
   }
 
   async authenticate(email: string, password: string): Promise<string> {
     const user = await this.repository.findByEmail(email);
     if (!user || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Invalid credentials');
+      throw authError(AuthErrorCode.INVALID_CREDENTIALS, 'Invalid credentials');
     }
 
     let valid = false;
@@ -123,7 +136,7 @@ export class AuthService {
       valid = false;
     }
     if (!valid) {
-      throw new UnauthorizedException('Invalid credentials');
+      throw authError(AuthErrorCode.INVALID_CREDENTIALS, 'Invalid credentials');
     }
     return user.id;
   }
@@ -131,7 +144,7 @@ export class AuthService {
   async currentUser(userId: string) {
     const user = await this.repository.findIdentityById(userId);
     if (!user || user.id !== userId || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Session is invalid');
+      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     return user;
   }
@@ -144,7 +157,7 @@ export class AuthService {
         ReturnType<AuthService['currentUser']>
       >;
       if (identity.id !== userId || identity.status !== 'ACTIVE') {
-        throw new UnauthorizedException('Session is invalid');
+        throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
       }
       return identity;
     }

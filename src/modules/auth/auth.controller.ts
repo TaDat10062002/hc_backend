@@ -56,7 +56,9 @@ export class AuthController {
   @Post('forgot-password')
   @HttpCode(200)
   @ApiOperation({ summary: 'Yêu cầu liên kết đặt lại mật khẩu' })
-  @ResponseMessage('Nếu tài khoản hợp lệ, liên kết đặt lại mật khẩu sẽ được gửi')
+  @ResponseMessage(
+    'Nếu tài khoản hợp lệ, liên kết đặt lại mật khẩu sẽ được gửi',
+  )
   async forgotPassword(@Body() body: ForgotPasswordDto) {
     await this.passwordReset.request(body.email);
   }

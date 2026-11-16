@@ -18,6 +18,7 @@ interface ErrorResponse {
   success: false;
   data: { errors: ValidationError[] } | null;
   message: string;
+  code?: string;
 }
 
 @Catch()
@@ -69,6 +70,16 @@ export class HttpExceptionFilter implements ExceptionFilter {
           data: this.getValidationErrors(exceptionResponse),
           message: this.getErrorMessage(exceptionResponse),
         };
+
+    if (
+      !isServerError &&
+      typeof exceptionResponse === 'object' &&
+      exceptionResponse !== null &&
+      'code' in exceptionResponse &&
+      typeof exceptionResponse.code === 'string'
+    ) {
+      responseBody.code = exceptionResponse.code;
+    }
 
     httpAdapter.reply(response, responseBody, statusCode);
   }

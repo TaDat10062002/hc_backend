@@ -1,0 +1,558 @@
+import {
+  BadRequestException,
+  ValidationPipe,
+  type INestApplication,
+} from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Test } from '@nestjs/testing';
+import type { NextFunction, Request, Response } from 'express';
+import request from 'supertest';
+import { Prisma } from '../../generated/prisma/client.js';
+import { SuccessResponseInterceptor } from '../../common/response/success-response.interceptor.js';
+import { PackagesController } from './packages.controller.js';
+import { PackagesRepository } from './packages.repository.js';
+import { PackagesService } from './packages.service.js';
+
+const id = '11111111-1111-4111-8111-111111111111';
+const row = (overrides: Record<string, unknown> = {}) => ({
+  id,
+  code: 'PRO',
+  name: 'Pro',
+  description: null,
+  max_users: 15,
+  status: 'ACTIVE',
+  created_at: new Date('2026-11-16T00:00:00Z'),
+  updated_at: new Date('2026-11-16T00:00:00Z'),
+  package_permissions: [{ permission_code: 'article.create' }],
+  ...overrides,
+});
+
+describe('Packages API', () => {
+  let app: INestApplication;
+  const repository = {
+    findUserRole: vi.fn(),
+    findPermissionCodes: vi.fn(),
+    create: vi.fn(),
+    list: vi.fn(),
+    findById: vi.fn(),
+    updateStatus: vi.fn(),
+    updateInactive: vi.fn(),
+    deleteInactive: vi.fn(),
+  };
+  const validCreate = {
+    code: ' pro ',
+    name: 'Pro',
+    maxUsers: 15,
+    permissionCodes: ['article.create'],
+  };
+  const authed = () => request(app.getHttpServer());
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [PackagesController],
+      providers: [
+        PackagesService,
+        { provide: PackagesRepository, useValue: repository },
+        { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      if (req.get('x-test-session'))
+        req.session = { userId: 'user-1' } as Request['session'];
+      next();
+    });
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        exceptionFactory: (errors) =>
+          new BadRequestException({
+            message: 'Validation failed',
+            errors: errors.map((error) => ({
+              field: error.property,
+              messages: Object.values(error.constraints ?? {}),
+            })),
+          }),
+      }),
+    );
+    await app.init();
+  });
+
+  beforeEach(() => {
+    Object.values(repository).forEach((mock) => mock.mockReset());
+    repository.findUserRole.mockResolvedValue({
+      status: 'ACTIVE',
+      roles: { code: 'SUPERADMIN' },
+    });
+    repository.findPermissionCodes.mockResolvedValue([
+      { code: 'article.create' },
+    ]);
+    repository.create.mockResolvedValue(row());
+    repository.list.mockResolvedValue([[row()], 1]);
+    repository.findById.mockResolvedValue(row());
+    repository.updateStatus.mockResolvedValue(row({ status: 'INACTIVE' }));
+    repository.updateInactive.mockResolvedValue({
+      kind: 'updated',
+      package: row({ status: 'INACTIVE' }),
+    });
+    repository.deleteInactive.mockResolvedValue({ count: 1 });
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const routes = () => [
+    () => authed().post('/api/v1/packages').send(validCreate),
+    () => authed().get('/api/v1/packages'),
+    () => authed().get(`/api/v1/packages/${id}`),
+    () => authed().put(`/api/v1/packages/${id}`).send(validCreate),
+    () =>
+      authed()
+        .patch(`/api/v1/packages/${id}/status`)
+        .send({ status: 'INACTIVE' }),
+    () => authed().delete(`/api/v1/packages/${id}`),
+  ];
+
+  it('requires an ACTIVE SUPERADMIN session on every route', async () => {
+    for (const call of routes()) await call().expect(401);
+    repository.findUserRole.mockResolvedValue(null);
+    for (const call of routes())
+      await call().set('x-test-session', '1').expect(401);
+    repository.findUserRole.mockResolvedValue({
+      status: 'INACTIVE',
+      roles: { code: 'SUPERADMIN' },
+    });
+    for (const call of routes())
+      await call().set('x-test-session', '1').expect(401);
+    for (const role of [null, { code: 'ADMIN' }]) {
+      repository.findUserRole.mockResolvedValue({
+        status: 'ACTIVE',
+        roles: role,
+      });
+      for (const call of routes())
+        await call().set('x-test-session', '1').expect(403);
+    }
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(repository.list).not.toHaveBeenCalled();
+    expect(repository.deleteInactive).not.toHaveBeenCalled();
+    expect(repository.updateInactive).not.toHaveBeenCalled();
+    repository.findUserRole.mockResolvedValue({
+      status: 'ACTIVE',
+      roles: { code: 'SUPERADMIN' },
+    });
+    for (const [index, call] of routes().entries())
+      await call()
+        .set('x-test-session', '1')
+        .expect(index === 0 ? 201 : 200);
+  });
+
+  it('creates a package with normalized code and selected permissions', async () => {
+    const response = await authed()
+      .post('/api/v1/packages')
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(201);
+    expect(repository.create).toHaveBeenCalledWith({
+      ...validCreate,
+      code: 'PRO',
+    });
+    expect(response.body).toEqual({
+      success: true,
+      message: 'Package created successfully',
+      data: {
+        id,
+        code: 'PRO',
+        name: 'Pro',
+        description: null,
+        maxUsers: 15,
+        status: 'ACTIVE',
+        createdAt: '2026-11-16T00:00:00.000Z',
+        updatedAt: '2026-11-16T00:00:00.000Z',
+        permissionCodes: ['article.create'],
+      },
+    });
+  });
+
+  it('rejects invalid permissions, duplicate codes and invalid bodies without creating', async () => {
+    await authed()
+      .post('/api/v1/packages')
+      .set('x-test-session', '1')
+      .send({
+        ...validCreate,
+        permissionCodes: ['article.create', 'article.create'],
+      })
+      .expect(400);
+    repository.findPermissionCodes.mockResolvedValue([]);
+    await authed()
+      .post('/api/v1/packages')
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(400);
+    expect(repository.create).not.toHaveBeenCalled();
+    repository.findPermissionCodes.mockResolvedValue([
+      { code: 'article.create' },
+    ]);
+    repository.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('duplicate', {
+        code: 'P2002',
+        clientVersion: '7.10.1',
+      }),
+    );
+    await authed()
+      .post('/api/v1/packages')
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(409);
+    for (const change of [
+      { maxUsers: 0 },
+      { name: '  ' },
+      { code: 'bad-code' },
+      { permissionCodes: undefined },
+    ]) {
+      await authed()
+        .post('/api/v1/packages')
+        .set('x-test-session', '1')
+        .send({ ...validCreate, ...change })
+        .expect(400);
+    }
+  });
+
+  it('lists with combined filters, stable order request and pagination', async () => {
+    const response = await authed()
+      .get('/api/v1/packages?page=2&limit=1&status=ACTIVE&code=pro')
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(repository.list).toHaveBeenCalledWith(2, 1, 'ACTIVE', 'pro');
+    expect(response.body.data).toEqual({
+      items: [
+        {
+          id,
+          code: 'PRO',
+          name: 'Pro',
+          description: null,
+          maxUsers: 15,
+          status: 'ACTIVE',
+          createdAt: '2026-11-16T00:00:00.000Z',
+          updatedAt: '2026-11-16T00:00:00.000Z',
+        },
+      ],
+      pagination: { page: 2, limit: 1, total: 1, totalPages: 1 },
+    });
+    for (const query of [
+      'page=0',
+      'limit=101',
+      'status=DELETED',
+      'page=abc',
+      'limit=0',
+    ])
+      await authed()
+        .get(`/api/v1/packages?${query}`)
+        .set('x-test-session', '1')
+        .expect(400);
+    repository.list.mockResolvedValue([[], 0]);
+    const empty = await authed()
+      .get('/api/v1/packages')
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(empty.body.data.pagination).toEqual({
+      page: 1,
+      limit: 10,
+      total: 0,
+      totalPages: 0,
+    });
+  });
+
+  it('returns details or 404', async () => {
+    const response = await authed()
+      .get(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(response.body.data.permissionCodes).toEqual(['article.create']);
+    repository.findById.mockResolvedValue(null);
+    await authed()
+      .get(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .expect(404);
+  });
+
+  it('changes only status and exposes no PATCH content route', async () => {
+    const response = await authed()
+      .patch(`/api/v1/packages/${id}/status`)
+      .set('x-test-session', '1')
+      .send({ status: 'INACTIVE' })
+      .expect(200);
+    expect(repository.updateStatus).toHaveBeenCalledWith(id, 'INACTIVE');
+    expect(response.body.data.status).toBe('INACTIVE');
+    repository.updateStatus.mockResolvedValue(row({ status: 'ACTIVE' }));
+    const active = await authed()
+      .patch(`/api/v1/packages/${id}/status`)
+      .set('x-test-session', '1')
+      .send({ status: 'ACTIVE' })
+      .expect(200);
+    expect(active.body.data.status).toBe('ACTIVE');
+    for (const body of [
+      { status: 'DELETED' },
+      { status: 'ACTIVE', name: 'Changed' },
+      { status: 'ACTIVE', maxUsers: 1 },
+      { status: 'ACTIVE', permissionCodes: [] },
+    ])
+      await authed()
+        .patch(`/api/v1/packages/${id}/status`)
+        .set('x-test-session', '1')
+        .send(body)
+        .expect(400);
+    await authed()
+      .patch(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send({ name: 'Changed' })
+      .expect(404);
+    repository.updateStatus.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('missing', {
+        code: 'P2025',
+        clientVersion: '7.10.1',
+      }),
+    );
+    await authed()
+      .patch(`/api/v1/packages/${id}/status`)
+      .set('x-test-session', '1')
+      .send({ status: 'ACTIVE' })
+      .expect(404);
+  });
+
+  it('replaces all fields and permissions on an inactive unused package', async () => {
+    repository.updateInactive.mockResolvedValue({
+      kind: 'updated',
+      package: row({
+        code: 'ULTRA',
+        name: 'Ultra',
+        description: null,
+        max_users: 25,
+        status: 'INACTIVE',
+        package_permissions: [{ permission_code: 'article.create' }],
+      }),
+    });
+    const response = await authed()
+      .put(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send({
+        code: ' ultra ',
+        name: ' Ultra ',
+        maxUsers: 25,
+        permissionCodes: ['article.create'],
+      })
+      .expect(200);
+    expect(repository.updateInactive).toHaveBeenCalledWith(id, {
+      code: 'ULTRA',
+      name: 'Ultra',
+      description: undefined,
+      maxUsers: 25,
+      permissionCodes: ['article.create'],
+    });
+    expect(response.body).toMatchObject({
+      success: true,
+      message: 'Package updated successfully',
+      data: {
+        code: 'ULTRA',
+        name: 'Ultra',
+        description: null,
+        maxUsers: 25,
+        status: 'INACTIVE',
+        permissionCodes: ['article.create'],
+      },
+    });
+    repository.findPermissionCodes.mockResolvedValue([]);
+    repository.updateInactive.mockResolvedValue({
+      kind: 'updated',
+      package: row({
+        status: 'INACTIVE',
+        description: null,
+        package_permissions: [],
+      }),
+    });
+    const cleared = await authed()
+      .put(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send({
+        code: 'PRO',
+        name: 'Pro',
+        description: null,
+        maxUsers: 15,
+        permissionCodes: [],
+      })
+      .expect(200);
+    expect(cleared.body.data).toMatchObject({
+      description: null,
+      permissionCodes: [],
+    });
+    expect(repository.updateInactive).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({
+        description: null,
+        permissionCodes: [],
+      }),
+    );
+  });
+
+  it('rejects invalid updates without reaching the transaction', async () => {
+    const invalid = [
+      { name: undefined },
+      { code: 'bad-code' },
+      { maxUsers: 0 },
+      { permissionCodes: undefined },
+      { permissionCodes: ['article.create', 'article.create'] },
+      { status: 'INACTIVE' },
+      { extra: true },
+    ];
+    for (const change of invalid) {
+      await authed()
+        .put(`/api/v1/packages/${id}`)
+        .set('x-test-session', '1')
+        .send({ ...validCreate, ...change })
+        .expect(400);
+    }
+    repository.findPermissionCodes.mockResolvedValue([]);
+    await authed()
+      .put(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(400);
+    expect(repository.updateInactive).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 or 409 for an unavailable update and maps database conflicts', async () => {
+    repository.updateInactive.mockResolvedValueOnce({ kind: 'missing' });
+    await authed()
+      .put(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(404);
+    repository.updateInactive.mockResolvedValueOnce({ kind: 'conflict' });
+    await authed()
+      .put(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(409);
+    repository.updateInactive.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('duplicate', {
+        code: 'P2002',
+        clientVersion: '7.10.1',
+      }),
+    );
+    await authed()
+      .put(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(409);
+    repository.updateInactive.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('missing permission', {
+        code: 'P2003',
+        clientVersion: '7.10.1',
+      }),
+    );
+    await authed()
+      .put(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .send(validCreate)
+      .expect(400);
+  });
+
+  it('deletes only inactive unreferenced packages', async () => {
+    const response = await authed()
+      .delete(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(response.body.data).toEqual({ id });
+    repository.deleteInactive.mockResolvedValue({ count: 0 });
+    await authed()
+      .delete(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .expect(409);
+    repository.findById.mockResolvedValue(null);
+    await authed()
+      .delete(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .expect(404);
+    repository.deleteInactive.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('fk', {
+        code: 'P2003',
+        clientVersion: '7.10.1',
+      }),
+    );
+    await authed()
+      .delete(`/api/v1/packages/${id}`)
+      .set('x-test-session', '1')
+      .expect(409);
+  });
+
+  it('documents request DTOs and response examples in Swagger', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().build(),
+    );
+    const create = document.paths['/api/v1/packages']?.post;
+    const requestBody = create?.requestBody;
+    expect(requestBody).toBeDefined();
+    const requestSchema = document.components?.schemas?.CreatePackageDto;
+    expect(requestSchema?.properties).toMatchObject({
+      code: { example: 'PRO' },
+      maxUsers: { example: 15 },
+      permissionCodes: { example: ['article.create', 'article.read.all'] },
+    });
+    expect(create?.responses?.['201']).toMatchObject({
+      content: {
+        'application/json': {
+          example: { data: { code: 'PRO', maxUsers: 15 } },
+        },
+      },
+    });
+    const put = document.paths['/api/v1/packages/{id}']?.put;
+    expect(put?.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          examples: {
+            replace: {
+              value: {
+                code: 'PRO',
+                name: 'Pro',
+                maxUsers: 15,
+                permissionCodes: ['article.create', 'article.read.all'],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(document.components?.schemas?.UpdatePackageDto).toMatchObject({
+      required: expect.arrayContaining([
+        'code',
+        'name',
+        'maxUsers',
+        'permissionCodes',
+      ]),
+      properties: { description: { nullable: true } },
+    });
+    expect(
+      document.components?.schemas?.UpdatePackageDto?.properties,
+    ).not.toHaveProperty('status');
+    expect(put?.responses?.['200']).toMatchObject({
+      content: {
+        'application/json': {
+          example: {
+            success: true,
+            data: {
+              code: 'PRO',
+              maxUsers: 15,
+              status: 'INACTIVE',
+              permissionCodes: ['article.create', 'article.read.all'],
+            },
+          },
+        },
+      },
+    });
+    expect(document.paths['/api/v1/packages/{id}']?.patch).toBeUndefined();
+  });
+});

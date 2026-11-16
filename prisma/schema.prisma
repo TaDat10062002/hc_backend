@@ -17,6 +17,8 @@ model tenants {
   created_at DateTime      @default(now()) @db.Timestamptz(6)
   updated_at DateTime      @default(now()) @db.Timestamptz(6)
   users      users[]
+  package_id String?       @db.Uuid
+  packages   packages?     @relation(fields: [package_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -53,6 +55,35 @@ model system_permissions {
   description   String @db.Text
   group_code    String @db.VarChar(40)
   display_order Int    @unique
+  package_permissions package_permissions[]
+}
+
+/// This table contains a check constraint on max_users, maintained in SQL migrations.
+model packages {
+  id                  String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                String                @unique @db.VarChar(100)
+  name                String                @db.VarChar(150)
+  description         String?               @db.Text
+  max_users           Int
+  status              package_status        @default(ACTIVE)
+  created_at          DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime              @default(now()) @db.Timestamptz(6)
+  package_permissions package_permissions[]
+  tenants             tenants[]
+}
+
+model package_permissions {
+  package_id       String             @db.Uuid
+  permission_code  String             @db.VarChar(100)
+  packages         packages           @relation(fields: [package_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  system_permissions system_permissions @relation(fields: [permission_code], references: [code], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([package_id, permission_code])
+}
+
+enum package_status {
+  ACTIVE
+  INACTIVE
 }
 
 enum tenant_status {

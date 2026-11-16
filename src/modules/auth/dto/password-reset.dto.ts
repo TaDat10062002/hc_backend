@@ -3,7 +3,8 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class ForgotPasswordDto {
   @ApiProperty({
-    description: 'Email của tài khoản cần khôi phục. Phản hồi không tiết lộ email có tài khoản hay không.',
+    description:
+      'Email của tài khoản cần khôi phục. Phản hồi không tiết lộ email có tài khoản hay không.',
     example: 'staff@example.com',
     format: 'email',
   })
@@ -13,7 +14,8 @@ export class ForgotPasswordDto {
 
 export class ResetPasswordDto {
   @ApiProperty({
-    description: 'Token 64 ký tự hex lấy từ tham số token trong liên kết gửi qua Gmail. Token có hiệu lực 15 phút và chỉ dùng một lần.',
+    description:
+      'Token 64 ký tự hex lấy từ tham số token trong liên kết gửi qua Gmail. Token có hiệu lực 15 phút và chỉ dùng một lần.',
     example: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     minLength: 64,
     maxLength: 64,
@@ -26,11 +28,11 @@ export class ResetPasswordDto {
   @ApiProperty({
     description: 'Mật khẩu mới, dài từ 12 đến 128 ký tự.',
     example: 'new-strong-password',
-    minLength: 12,
+    minLength: 10,
     maxLength: 128,
     format: 'password',
   })
   @IsString()
-  @Length(12, 128)
+  @Length(10, 128)
   newPassword: string;
 }

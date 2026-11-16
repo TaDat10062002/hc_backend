@@ -5,9 +5,12 @@ import request from 'supertest';
 import { HttpExceptionFilter } from '../filters/http-exception.filter.js';
 import { SuccessResponseInterceptor } from './success-response.interceptor.js';
 import { ResponseMessage } from './response-message.decorator.js';
+import { authError, AuthErrorCode } from '../../modules/auth/auth-errors.js';
 
 @Controller('contract')
 class ContractController {
+  @Get('auth-error')
+  authError(): never { throw authError(AuthErrorCode.INVALID_CREDENTIALS, 'Invalid credentials'); }
   @Get('ok')
   @ResponseMessage('Hoàn thành')
   ok() { return { value: 1 }; }
@@ -35,6 +38,8 @@ describe('API response contract', () => {
         .toEqual({ success: true, data: { value: 1 }, message: 'Hoàn thành' });
       expect((await request(app.getHttpServer()).get('/contract/empty').expect(200)).body)
         .toEqual({ success: true, data: null, message: 'Thành công' });
+      expect((await request(app.getHttpServer()).get('/contract/auth-error').expect(401)).body)
+        .toEqual({ success: false, data: null, message: 'Invalid credentials', code: 'AUTH_INVALID_CREDENTIALS' });
       expect((await request(app.getHttpServer()).get('/contract/error').expect(401)).body)
         .toEqual({ success: false, data: null, message: 'Session is invalid' });
     } finally {

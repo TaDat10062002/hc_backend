@@ -156,13 +156,51 @@ Mỗi phần tử của `data` có dạng `{ "code": "category.delete", "name": 
 
 36 mã này hiện chỉ được lưu và trả về cho giao diện chọn quyền khi tạo gói. Việc chọn hoặc nhận một mã chưa thực thi quyền tương ứng; các thao tác xóa mềm, khôi phục và các chức năng nội dung chưa được triển khai bởi danh mục này.
 
+### Quản lý gói
+
+Các API `/api/v1/packages` yêu cầu session của tài khoản ACTIVE có role SUPERADMIN được gán rõ ràng. Thiếu session, tài khoản không tồn tại hoặc không ACTIVE trả 401; role khác trả 403. SUPERADMIN lấy mã quyền từ `GET /api/v1/system-permissions`, rồi tự chọn `permissionCodes` khi tạo từng gói. Không có bộ quyền được seed sẵn theo gói.
+
+Tạo gói bằng `POST /api/v1/packages` với body ví dụ:
+
+```json
+{
+  "code": "PRO",
+  "name": "Pro",
+  "description": "Gói cho nhóm đang phát triển",
+  "maxUsers": 15,
+  "permissionCodes": ["article.create", "article.read.all"]
+}
+```
+
+`code` được trim và chuyển thành chữ hoa; chỉ chấp nhận chữ, số và dấu gạch dưới. `name` không được rỗng, `maxUsers` là số nguyên dương, `permissionCodes` phải là mảng được gửi tường minh, có thể rỗng, không trùng và chỉ chứa mã quyền có trong danh mục. API trả 201 với gói mới và `permissionCodes`; mã gói trùng trả 409, quyền không tồn tại hoặc dữ liệu không hợp lệ trả 400. Tạo gói và liên kết quyền diễn ra trong một transaction.
+
+Các mức dự kiến là FREE: 5, PRO: 15, ULTRA: 25 người dùng mỗi tenant. SUPERADMIN nhập `maxUsers` và chọn quyền cho từng gói. `maxUsers` hiện chỉ là cấu hình được lưu và trả về; API chưa tạo, đếm hoặc chặn người dùng theo giới hạn này. Khi chức năng đó được xây dựng, số người dùng sẽ tính cả ACTIVE và INACTIVE, không tính DELETED.
+
+`GET /api/v1/packages` nhận `page` (mặc định 1), `limit` (mặc định 10, tối đa 100), `status` (`ACTIVE` hoặc `INACTIVE`) và `code` (tìm chuỗi con không phân biệt hoa thường). Có thể kết hợp bộ lọc. `data` gồm `items` và `pagination` với `page`, `limit`, `total`, `totalPages`; thứ tự là `createdAt` giảm dần rồi `id` giảm dần. `GET /api/v1/packages/:id` trả thêm `permissionCodes`, ID không tồn tại trả 404.
+
+`PUT /api/v1/packages/:id` thay toàn bộ nội dung và bộ quyền khi gói hiện đang INACTIVE và không có tenant nào tham chiếu, bất kể trạng thái tenant. Body phải gửi `code`, `name`, `maxUsers` và `permissionCodes`; `description` có thể bỏ qua hoặc gửi `null` để xóa mô tả. Ví dụ cập nhật:
+
+```json
+{
+  "code": "PRO",
+  "name": "Pro",
+  "description": "Gói cho nhóm đang phát triển",
+  "maxUsers": 15,
+  "permissionCodes": ["article.create", "article.read.all"]
+}
+```
+
+Mã được trim và chuyển thành chữ hoa như lúc tạo. `permissionCodes` mới thay toàn bộ bộ quyền cũ; gửi `[]` để xóa hết liên kết quyền nhưng vẫn giữ danh mục quyền gốc. PUT trả 200 cùng chi tiết mới và giữ `status: "INACTIVE"`; ID không tồn tại trả 404, dữ liệu hoặc quyền không hợp lệ trả 400, gói ACTIVE, có tenant tham chiếu hoặc mã trùng trả 409. Cập nhật nội dung và quyền trong một transaction có khóa để xử lý request đồng thời.
+
+`PATCH /api/v1/packages/:id/status` chỉ nhận `{ "status": "INACTIVE" }` hoặc `ACTIVE` và không sửa nội dung gói. `DELETE /api/v1/packages/:id` chỉ xóa cứng gói INACTIVE không có tenant nào tham chiếu, bất kể trạng thái tenant; trường hợp còn ACTIVE hoặc có tenant trả 409. Xóa gói xóa liên kết quyền nhưng giữ nguyên danh mục quyền gốc. Hiện chưa có API gán hoặc đổi gói cho tenant.
+
 ### Hồ sơ và mật khẩu
 
 Sau khi áp dụng migration `add_user_avatar_url`, tài khoản có session hợp lệ dùng `PATCH /api/v1/auth/update-profile` với `name` và/hoặc `avatar_url`; gửi `avatar_url: null` để xóa avatar. Không thể sửa email qua API này. `GET /api/v1/auth/me` trả hồ sơ mới sau khi cập nhật.
 
 Gửi `PATCH /api/v1/auth/update-password` với `currentPassword` và `newPassword` để đổi mật khẩu. Mật khẩu mới dài từ 12 đến 128 ký tự. Sau khi đổi thành công, session hiện tại bị hủy và người dùng phải đăng nhập lại; các session khác được giữ nguyên.
 
-Để khôi phục mật khẩu, cấu hình `GMAIL_USER`, `GMAIL_APP_PASSWORD` (mật khẩu ứng dụng Gmail) và `PASSWORD_RESET_URL` là URL frontend đáng tin cậy, dùng HTTPS ngoài localhost. Gửi `POST /api/v1/auth/forgot-password` với `email`; phản hồi luôn giống nhau với email có hoặc không có tài khoản. Email chứa URL frontend có query `token`; frontend gửi token và `newPassword` tới `POST /api/v1/auth/reset-password`. Token chỉ dùng một lần, hết hạn sau 15 phút; tối đa ba yêu cầu mỗi email trong 15 phút. Session hiện có vẫn được giữ sau khi đặt lại. Không ghi token hoặc URL chứa token vào log, và cấu hình frontend tránh để lộ token qua referrer hoặc dịch vụ theo dõi. Nếu gửi Gmail thất bại, token bị hủy và phản hồi vẫn không tiết lộ trạng thái tài khoản.
+Để khôi phục mật khẩu, cấu hình `GMAIL_USER`, `GMAIL_APP_PASSWORD` (mật khẩu ứng dụng Gmail) và `PASSWORD_RESET_URL` là URL đầy đủ của trang frontend `/reset-password` (ví dụ local: `http://localhost:3000/reset-password`; môi trường triển khai: `https://ten-mien-frontend/reset-password`). Dùng HTTPS ngoài localhost. Gửi `POST /api/v1/auth/forgot-password` với `email`; phản hồi luôn giống nhau với email có hoặc không có tài khoản. Email chứa URL frontend có query `token`; frontend gửi token và `newPassword` tới `POST /api/v1/auth/reset-password`. Token chỉ dùng một lần, hết hạn sau 15 phút; tối đa ba yêu cầu mỗi email trong 15 phút. Session hiện có vẫn được giữ sau khi đặt lại. Không ghi token hoặc URL chứa token vào log, và cấu hình frontend tránh để lộ token qua referrer hoặc dịch vụ theo dõi. Nếu gửi Gmail thất bại, token bị hủy và phản hồi vẫn không tiết lộ trạng thái tài khoản.
 
 The `helpcenter.sid` cookie is HTTP-only. Its seven-day lifetime and the Redis TTL are renewed on each request with an existing valid session, so seven days means inactivity rather than an absolute maximum. In production (`NODE_ENV=production`), the cookie is Secure and requires HTTPS. Use `SESSION_TRUST_PROXY=true` only when a trusted reverse proxy terminates HTTPS and is the single proxy directly in front of the application.
 
