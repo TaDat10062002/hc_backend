@@ -55,6 +55,7 @@ export class SystemPermissionsService {
         description,
         groupCode: group_code,
         displayOrder: display_order,
+        checked: false,
       }),
     );
     await this.redis.client.set(

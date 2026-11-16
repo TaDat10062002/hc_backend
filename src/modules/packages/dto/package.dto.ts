@@ -82,10 +82,13 @@ export class ListPackagesQueryDto {
   @IsIn(['ACTIVE', 'INACTIVE'])
   status?: 'ACTIVE' | 'INACTIVE';
 
-  @ApiPropertyOptional({ example: 'pro' })
+  @ApiPropertyOptional({
+    example: 'pro',
+    description: 'Search package code or name, case-insensitively.',
+  })
   @IsOptional()
   @IsString()
-  code?: string;
+  search?: string;
 }
 
 export class UpdatePackageStatusDto {

@@ -39,16 +39,20 @@ Mỗi gói MUST lưu giới hạn tối đa người dùng của một tenant nh
 - **WHEN** SUPERADMIN xem gói đã được tạo với giới hạn 15
 - **THEN** API trả `maxUsers` bằng 15
 
-### Requirement: Liệt kê gói có phân trang và tìm theo mã
-`GET /api/v1/packages` MUST hỗ trợ `page`, `limit`, lọc `status` và tìm `code` theo chuỗi con không phân biệt hoa thường. Kết quả MUST có danh sách và `page`, `limit`, `total`, `totalPages`; các bộ lọc kết hợp với nhau.
+### Requirement: Liệt kê gói có phân trang và tìm theo mã hoặc tên
+`GET /api/v1/packages` MUST hỗ trợ `page`, `limit`, lọc `status` và tìm `search` theo chuỗi con trong mã hoặc tên gói, không phân biệt hoa thường. Kết quả MUST có danh sách và `pagination` gồm `page`, `limit`, `total`, `totalPages`, `hasPrevious`, `hasNext`; các bộ lọc kết hợp với nhau. `hasPrevious` MUST bằng `true` khi `page > 1`; `hasNext` MUST bằng `true` khi `page < totalPages`. Khi không có kết quả, `totalPages` bằng 0 và cả hai cờ bằng `false` ở trang đầu.
 
-#### Scenario: Tìm gói theo mã và trạng thái
-- **WHEN** SUPERADMIN tìm `code=pro` và `status=ACTIVE`
-- **THEN** API chỉ trả các gói ACTIVE có mã chứa `pro` không phân biệt hoa thường, trong trang được yêu cầu
+#### Scenario: Tìm gói theo mã hoặc tên và trạng thái
+- **WHEN** SUPERADMIN tìm `search=pro` và `status=ACTIVE`
+- **THEN** API chỉ trả các gói ACTIVE có mã hoặc tên chứa `pro` không phân biệt hoa thường, trong trang được yêu cầu
 
 #### Scenario: Tham số không hợp lệ
 - **WHEN** trang, kích thước trang hoặc trạng thái không hợp lệ
 - **THEN** API trả 400
+
+#### Scenario: Điều hướng giữa các trang
+- **WHEN** SUPERADMIN xem trang giữa của danh sách có nhiều trang
+- **THEN** `hasPrevious` và `hasNext` đều bằng `true`; ở trang đầu `hasPrevious` bằng `false`, ở trang cuối `hasNext` bằng `false`
 
 ### Requirement: Xem chi tiết gói
 `GET /api/v1/packages/:id` MUST trả thông tin gói, giới hạn người dùng và danh sách mã quyền đã chọn.

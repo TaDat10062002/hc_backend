@@ -176,7 +176,7 @@ Tạo gói bằng `POST /api/v1/packages` với body ví dụ:
 
 Các mức dự kiến là FREE: 5, PRO: 15, ULTRA: 25 người dùng mỗi tenant. SUPERADMIN nhập `maxUsers` và chọn quyền cho từng gói. `maxUsers` hiện chỉ là cấu hình được lưu và trả về; API chưa tạo, đếm hoặc chặn người dùng theo giới hạn này. Khi chức năng đó được xây dựng, số người dùng sẽ tính cả ACTIVE và INACTIVE, không tính DELETED.
 
-`GET /api/v1/packages` nhận `page` (mặc định 1), `limit` (mặc định 10, tối đa 100), `status` (`ACTIVE` hoặc `INACTIVE`) và `code` (tìm chuỗi con không phân biệt hoa thường). Có thể kết hợp bộ lọc. `data` gồm `items` và `pagination` với `page`, `limit`, `total`, `totalPages`; thứ tự là `createdAt` giảm dần rồi `id` giảm dần. `GET /api/v1/packages/:id` trả thêm `permissionCodes`, ID không tồn tại trả 404.
+`GET /api/v1/packages` nhận `page` (mặc định 1), `limit` (mặc định 10, tối đa 100), `status` (`ACTIVE` hoặc `INACTIVE`) và `search` (tìm chuỗi con trong mã hoặc tên gói, không phân biệt hoa thường). Có thể kết hợp bộ lọc. `data` gồm `items` và `pagination` với `page`, `limit`, `total`, `totalPages`, `hasPrevious` (`page > 1`) và `hasNext` (`page < totalPages`); thứ tự là `createdAt` giảm dần rồi `id` giảm dần. Khi không có kết quả ở trang đầu, `totalPages` là 0 và cả hai cờ là `false`. `GET /api/v1/packages/:id` trả thêm `permissionCodes`, ID không tồn tại trả 404.
 
 `PUT /api/v1/packages/:id` thay toàn bộ nội dung và bộ quyền khi gói hiện đang INACTIVE và không có tenant nào tham chiếu, bất kể trạng thái tenant. Body phải gửi `code`, `name`, `maxUsers` và `permissionCodes`; `description` có thể bỏ qua hoặc gửi `null` để xóa mô tả. Ví dụ cập nhật:
 

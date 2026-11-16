@@ -86,7 +86,7 @@ export class PackagesController {
 
   @Get()
   @ApiOperation({
-    summary: 'List packages with pagination, status filter and code search',
+    summary: 'List packages with pagination, status filter and code or name search',
   })
   @ApiOkResponse({
     description: 'Items and pagination metadata.',
@@ -108,7 +108,14 @@ export class PackagesController {
                 updatedAt: '2026-11-16T00:00:00.000Z',
               },
             ],
-            pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
+            pagination: {
+              page: 1,
+              limit: 10,
+              total: 1,
+              totalPages: 1,
+              hasPrevious: false,
+              hasNext: false,
+            },
           },
         },
       },

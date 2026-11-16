@@ -7,6 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 import {
   CreatePackageDto,
   ListPackagesQueryDto,
@@ -15,9 +16,36 @@ import {
 } from './dto/package.dto.js';
 import { PackagesRepository } from './packages.repository.js';
 
+const CACHE_VERSION_KEY = 'packages:cache:version';
+const CACHE_TTL_SECONDS = 60 * 60;
+
+export interface PackageListResult {
+  items: {
+    id: string;
+    code: string;
+    name: string;
+    description: string | null;
+    maxUsers: number;
+    status: string;
+    createdAt: Date | string;
+    updatedAt: Date | string;
+  }[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasPrevious: boolean;
+    hasNext: boolean;
+  };
+}
+
 @Injectable()
 export class PackagesService {
-  constructor(private readonly repository: PackagesRepository) {}
+  constructor(
+    private readonly repository: PackagesRepository,
+    private readonly redis: RedisService,
+  ) {}
 
   async authorize(userId?: string): Promise<void> {
     if (!userId) throw new UnauthorizedException('Sign in to manage packages.');
@@ -47,15 +75,15 @@ export class PackagesService {
         'One or more permission codes do not exist.',
       );
     try {
-      return this.detail(
-        await this.repository.create({
-          code,
-          name: dto.name,
-          description: dto.description,
-          maxUsers: dto.maxUsers,
-          permissionCodes: dto.permissionCodes,
-        }),
-      );
+      const item = await this.repository.create({
+        code,
+        name: dto.name,
+        description: dto.description,
+        maxUsers: dto.maxUsers,
+        permissionCodes: dto.permissionCodes,
+      });
+      await this.invalidateCache();
+      return this.detail(item);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
         throw new ConflictException('Package code already exists.');
@@ -67,7 +95,10 @@ export class PackagesService {
     }
   }
 
-  async list(userId: string | undefined, query: ListPackagesQueryDto) {
+  async list(
+    userId: string | undefined,
+    query: ListPackagesQueryDto,
+  ): Promise<PackageListResult> {
     await this.authorize(userId);
     const page = Number(query.page ?? 1);
     const limit = Number(query.limit ?? 10);
@@ -78,23 +109,49 @@ export class PackagesService {
       (page - 1) * limit > Number.MAX_SAFE_INTEGER
     )
       throw new BadRequestException('Invalid page or limit.');
+    const search = query.search?.trim();
+    const version = await this.cacheVersion();
+    const key = `packages:list:${version}:${JSON.stringify([page, limit, query.status ?? null, search ?? null])}`;
+    const cached = await this.redis.client.get(key);
+    if (cached) return JSON.parse(cached) as PackageListResult;
     const [items, total] = await this.repository.list(
       page,
       limit,
       query.status,
-      query.code,
+      search,
     );
-    return {
+    const totalPages = Math.ceil(total / limit);
+    const result = {
       items: items.map((item) => this.summary(item)),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasPrevious: page > 1,
+        hasNext: page < totalPages,
+      },
     };
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
   async findOne(userId: string | undefined, id: string) {
     await this.authorize(userId);
+    const version = await this.cacheVersion();
+    const key = `packages:detail:${version}:${id}`;
+    const cached = await this.redis.client.get(key);
+    if (cached)
+      return JSON.parse(cached) as ReturnType<PackagesService['detail']>;
     const item = await this.repository.findById(id);
     if (!item) throw new NotFoundException('Package not found.');
-    return this.detail(item);
+    const result = this.detail(item);
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
   async updateStatus(
@@ -104,7 +161,9 @@ export class PackagesService {
   ) {
     await this.authorize(userId);
     try {
-      return this.detail(await this.repository.updateStatus(id, dto.status));
+      const item = await this.repository.updateStatus(id, dto.status);
+      await this.invalidateCache();
+      return this.detail(item);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025'))
         throw new NotFoundException('Package not found.');
@@ -136,6 +195,7 @@ export class PackagesService {
         throw new ConflictException(
           'Only inactive packages without tenants can be updated.',
         );
+      await this.invalidateCache();
       return this.detail(result.package);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
@@ -154,7 +214,10 @@ export class PackagesService {
     await this.authorize(userId);
     try {
       const result = await this.repository.deleteInactive(id);
-      if (result.count === 1) return { id };
+      if (result.count === 1) {
+        await this.invalidateCache();
+        return { id };
+      }
     } catch (error) {
       if (this.isPrismaError(error, 'P2003'))
         throw new ConflictException('Package is used by a tenant.');
@@ -165,6 +228,14 @@ export class PackagesService {
     throw new ConflictException(
       'Only inactive packages without tenants can be deleted.',
     );
+  }
+
+  private async cacheVersion(): Promise<string> {
+    return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
+  }
+
+  private async invalidateCache(): Promise<void> {
+    await this.redis.client.incr(CACHE_VERSION_KEY);
   }
 
   private summary(item: {

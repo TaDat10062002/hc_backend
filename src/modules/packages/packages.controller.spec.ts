@@ -9,6 +9,7 @@ import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { Prisma } from '../../generated/prisma/client.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 import { SuccessResponseInterceptor } from '../../common/response/success-response.interceptor.js';
 import { PackagesController } from './packages.controller.js';
 import { PackagesRepository } from './packages.repository.js';
@@ -30,6 +31,20 @@ const row = (overrides: Record<string, unknown> = {}) => ({
 
 describe('Packages API', () => {
   let app: INestApplication;
+  const cache = new Map<string, string>();
+  const redis = {
+    client: {
+      get: vi.fn(async (key: string) => cache.get(key) ?? null),
+      set: vi.fn(async (key: string, value: string, _options: { EX: number }) => {
+        cache.set(key, value);
+      }),
+      incr: vi.fn(async (key: string) => {
+        const next = Number(cache.get(key) ?? 0) + 1;
+        cache.set(key, String(next));
+        return next;
+      }),
+    },
+  };
   const repository = {
     findUserRole: vi.fn(),
     findPermissionCodes: vi.fn(),
@@ -54,6 +69,7 @@ describe('Packages API', () => {
       providers: [
         PackagesService,
         { provide: PackagesRepository, useValue: repository },
+        { provide: RedisService, useValue: redis },
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
       ],
     }).compile();
@@ -83,6 +99,8 @@ describe('Packages API', () => {
   });
 
   beforeEach(() => {
+    cache.clear();
+    Object.values(redis.client).forEach((mock) => mock.mockClear());
     Object.values(repository).forEach((mock) => mock.mockReset());
     repository.findUserRole.mockResolvedValue({
       status: 'ACTIVE',
@@ -223,7 +241,7 @@ describe('Packages API', () => {
 
   it('lists with combined filters, stable order request and pagination', async () => {
     const response = await authed()
-      .get('/api/v1/packages?page=2&limit=1&status=ACTIVE&code=pro')
+      .get('/api/v1/packages?page=2&limit=1&status=ACTIVE&search=pro')
       .set('x-test-session', '1')
       .expect(200);
     expect(repository.list).toHaveBeenCalledWith(2, 1, 'ACTIVE', 'pro');
@@ -240,7 +258,40 @@ describe('Packages API', () => {
           updatedAt: '2026-11-16T00:00:00.000Z',
         },
       ],
-      pagination: { page: 2, limit: 1, total: 1, totalPages: 1 },
+      pagination: {
+        page: 2,
+        limit: 1,
+        total: 1,
+        totalPages: 1,
+        hasPrevious: true,
+        hasNext: false,
+      },
+    });
+    repository.list.mockResolvedValue([[row()], 3]);
+    const first = await authed()
+      .get('/api/v1/packages?page=1&limit=1')
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(first.body.data.pagination).toMatchObject({
+      totalPages: 3,
+      hasPrevious: false,
+      hasNext: true,
+    });
+    const middle = await authed()
+      .get('/api/v1/packages?page=2&limit=1')
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(middle.body.data.pagination).toMatchObject({
+      hasPrevious: true,
+      hasNext: true,
+    });
+    const last = await authed()
+      .get('/api/v1/packages?page=3&limit=1')
+      .set('x-test-session', '1')
+      .expect(200);
+    expect(last.body.data.pagination).toMatchObject({
+      hasPrevious: true,
+      hasNext: false,
     });
     for (const query of [
       'page=0',
@@ -248,6 +299,8 @@ describe('Packages API', () => {
       'status=DELETED',
       'page=abc',
       'limit=0',
+      'code=pro',
+      'name=Pro',
     ])
       await authed()
         .get(`/api/v1/packages?${query}`)
@@ -263,7 +316,50 @@ describe('Packages API', () => {
       limit: 10,
       total: 0,
       totalPages: 0,
+      hasPrevious: false,
+      hasNext: false,
     });
+  });
+
+  it('caches list queries and package details for one hour', async () => {
+    const service = app.get(PackagesService);
+    const query = { page: '1', limit: '10', search: 'pro' };
+    await service.list('user-1', query);
+    await service.list('user-1', query);
+    expect(repository.list).toHaveBeenCalledOnce();
+    await service.list('user-1', { ...query, search: 'premium' });
+    expect(repository.list).toHaveBeenCalledTimes(2);
+
+    await service.findOne('user-1', id);
+    await service.findOne('user-1', id);
+    expect(repository.findById).toHaveBeenCalledOnce();
+    expect(redis.client.set).toHaveBeenCalledTimes(3);
+    for (const [, , options] of redis.client.set.mock.calls)
+      expect(options).toEqual({ EX: 3600 });
+  });
+
+  it('invalidates list and detail caches after every successful write', async () => {
+    const service = app.get(PackagesService);
+    const query = { search: 'pro' };
+    await service.list('user-1', query);
+    await service.findOne('user-1', id);
+
+    const writes = [
+      () => service.create('user-1', validCreate),
+      () => service.update('user-1', id, validCreate),
+      () => service.updateStatus('user-1', id, { status: 'INACTIVE' as const }),
+      () => service.delete('user-1', id),
+    ];
+    for (const write of writes) {
+      const listCalls = repository.list.mock.calls.length;
+      const detailCalls = repository.findById.mock.calls.length;
+      await write();
+      await service.list('user-1', query);
+      await service.findOne('user-1', id);
+      expect(repository.list).toHaveBeenCalledTimes(listCalls + 1);
+      expect(repository.findById).toHaveBeenCalledTimes(detailCalls + 1);
+    }
+    expect(redis.client.incr).toHaveBeenCalledTimes(4);
   });
 
   it('returns details or 404', async () => {
@@ -274,7 +370,7 @@ describe('Packages API', () => {
     expect(response.body.data.permissionCodes).toEqual(['article.create']);
     repository.findById.mockResolvedValue(null);
     await authed()
-      .get(`/api/v1/packages/${id}`)
+      .get('/api/v1/packages/22222222-2222-4222-8222-222222222222')
       .set('x-test-session', '1')
       .expect(404);
   });
@@ -506,6 +602,17 @@ describe('Packages API', () => {
       content: {
         'application/json': {
           example: { data: { code: 'PRO', maxUsers: 15 } },
+        },
+      },
+    });
+    expect(document.paths['/api/v1/packages']?.get?.responses?.['200']).toMatchObject({
+      content: {
+        'application/json': {
+          example: {
+            data: {
+              pagination: { hasPrevious: false, hasNext: false },
+            },
+          },
         },
       },
     });

@@ -84,11 +84,14 @@ describe('PackagesRepository', () => {
     ).rejects.toThrow('link failed');
   });
 
-  it('combines case-insensitive code search and status with stable ordering', async () => {
+  it('searches code or name case-insensitively with status and stable ordering', async () => {
     await repository.list(2, 20, 'ACTIVE', 'pro');
     const where = {
       status: 'ACTIVE',
-      code: { contains: 'pro', mode: 'insensitive' },
+      OR: [
+        { code: { contains: 'pro', mode: 'insensitive' } },
+        { name: { contains: 'pro', mode: 'insensitive' } },
+      ],
     };
     expect(findMany).toHaveBeenCalledWith({
       where,

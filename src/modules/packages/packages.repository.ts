@@ -63,11 +63,18 @@ export class PackagesRepository {
     page: number,
     limit: number,
     status?: package_status,
-    code?: string,
+    search?: string,
   ) {
     const where: Prisma.packagesWhereInput = {
       ...(status ? { status } : {}),
-      ...(code ? { code: { contains: code, mode: 'insensitive' } } : {}),
+      ...(search
+        ? {
+            OR: [
+              { code: { contains: search, mode: 'insensitive' } },
+              { name: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
     };
     return this.prisma.$transaction([
       this.prisma.packages.findMany({
