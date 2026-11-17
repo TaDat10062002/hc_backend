@@ -1,0 +1,165 @@
+import { BadRequestException, ValidationPipe, type INestApplication } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Prisma } from '../../generated/prisma/client.js';
+import type { NextFunction, Request, Response } from 'express';
+import request from 'supertest';
+import { SuccessResponseInterceptor } from '../../common/response/success-response.interceptor.js';
+import { SuperadminAuthService } from '../../common/auth/superadmin-auth.service.js';
+import { TenantsController } from './tenants.controller.js';
+import { TenantsRepository } from './tenants.repository.js';
+import { TenantsService } from './tenants.service.js';
+
+const id = '22222222-2222-4222-8222-222222222222';
+const packageId = '11111111-1111-4111-8111-111111111111';
+const row = (overrides: Record<string, unknown> = {}) => ({
+  id, name: 'Acme', email: 'contact@acme.com', slug: 'acme', status: 'ACTIVE', package_id: packageId,
+  created_at: new Date('2026-11-16T00:00:00Z'), updated_at: new Date('2026-11-16T00:00:00Z'), ...overrides,
+});
+const prismaError = (code: string) => new Prisma.PrismaClientKnownRequestError(code, { code, clientVersion: '7.10.1' });
+
+describe('Tenants API', () => {
+  let app: INestApplication;
+  const auth = { authorize: vi.fn() };
+  const repository = {
+    create: vi.fn(), findById: vi.fn(), list: vi.fn(),
+    update: vi.fn(), setStatus: vi.fn(),
+  };
+  const api = () => request(app.getHttpServer());
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [TenantsController],
+      providers: [TenantsService, { provide: TenantsRepository, useValue: repository },
+        { provide: SuperadminAuthService, useValue: auth },
+        { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor }],
+    }).compile();
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      if (req.get('x-test-session')) req.session = { userId: 'user-1' } as Request['session'];
+      next();
+    });
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true,
+      exceptionFactory: (errors) => new BadRequestException({ message: 'Validation failed', errors: errors.map((e) => ({ field: e.property, messages: Object.values(e.constraints ?? {}) })) }),
+    }));
+    await app.init();
+  });
+  afterAll(async () => app.close());
+  beforeEach(() => {
+    Object.values(repository).forEach((mock) => mock.mockReset());
+    auth.authorize.mockReset();
+    repository.create.mockResolvedValue(row());
+    repository.findById.mockResolvedValue(row());
+    repository.list.mockResolvedValue([[row()], 1]);
+    repository.update.mockResolvedValue(row({ status: 'INACTIVE', package_id: null }));
+    repository.setStatus.mockResolvedValue(row({ status: 'INACTIVE', updated_at: new Date('2026-11-16T01:00:00Z') }));
+  });
+
+  it('registers all routes and delegates authorization', async () => {
+    const calls = [
+      () => api().post('/api/v1/tenants').send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
+      () => api().get('/api/v1/tenants'), () => api().get(`/api/v1/tenants/${id}`),
+      () => api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
+      () => api().patch(`/api/v1/tenants/${id}/status`).send({ status: 'INACTIVE' }),
+      () => api().delete(`/api/v1/tenants/${id}`), () => api().post(`/api/v1/tenants/${id}/restore`),
+    ];
+    for (const [index, call] of calls.entries()) await call().set('x-test-session', '1').expect(index === 0 ? 201 : 200);
+    expect(auth.authorize).toHaveBeenCalledTimes(7);
+    expect(auth.authorize).toHaveBeenCalledWith('user-1', 'tenants');
+  });
+
+  it('documents all tenant routes and response examples', () => {
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
+    const paths = document.paths;
+    expect(Object.keys(paths).filter((path) => path.startsWith('/api/v1/tenants'))).toHaveLength(4);
+    expect(paths['/api/v1/tenants']?.post?.responses?.['201']).toBeDefined();
+    expect(paths['/api/v1/tenants']?.get?.responses?.['200']).toBeDefined();
+    expect(paths['/api/v1/tenants/{id}']?.put?.responses?.['200']).toBeDefined();
+    expect(paths['/api/v1/tenants/{id}/status']?.patch?.responses?.['409']).toBeDefined();
+    expect(paths['/api/v1/tenants/{id}']?.delete?.responses?.['409']).toBeDefined();
+    expect(paths['/api/v1/tenants/{id}/restore']?.post?.responses?.['200']).toBeDefined();
+  });
+
+  it('creates normalized tenant, rejects invalid bodies, duplicate slugs and missing package', async () => {
+    const result = await api().post('/api/v1/tenants').send({ name: ' Acme ', email: ' Contact@Acme.com ', slug: ' ACME ', packageId }).expect(201);
+    expect(repository.create).toHaveBeenCalledWith({ name: 'Acme', email: 'contact@acme.com', slug: 'acme', packageId });
+    expect(result.body.data).toMatchObject({ id, email: 'contact@acme.com', status: 'ACTIVE', packageId });
+    for (const body of [
+      { name: ' ', email: 'contact@acme.com', slug: 'ok' },
+      { name: 'Acme', email: 'bad', slug: 'ok' },
+      { name: 'Acme', slug: 'ok' },
+      { name: 'Acme', email: 'contact@acme.com', slug: 'bad_slug' },
+      { name: 'Acme', email: 'contact@acme.com', slug: 'ok', status: 'ACTIVE' },
+    ])
+      await api().post('/api/v1/tenants').send(body).expect(400);
+    repository.create.mockRejectedValueOnce(prismaError('P2002'));
+    await api().post('/api/v1/tenants').send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }).expect(409);
+    repository.create.mockRejectedValueOnce(prismaError('P2003'));
+    await api().post('/api/v1/tenants').send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme', packageId }).expect(400);
+  });
+
+  it('lists with combined filters, pagination and validation', async () => {
+    const result = await api().get('/api/v1/tenants?status=DELETED&search=acme&page=2&limit=5').expect(200);
+    expect(repository.list).toHaveBeenCalledWith(2, 5, 'DELETED', 'acme');
+    expect(result.body.data.pagination).toEqual({ page: 2, limit: 5, total: 1, totalPages: 1, hasPrevious: true, hasNext: false });
+    repository.list.mockResolvedValueOnce([[], 0]);
+    const empty = await api().get('/api/v1/tenants').expect(200);
+    expect(empty.body.data.pagination).toEqual({ page: 1, limit: 10, total: 0, totalPages: 0, hasPrevious: false, hasNext: false });
+    for (const query of ['page=0', 'page=abc', 'limit=0', 'limit=101', 'status=UNKNOWN', 'extra=x'])
+      await api().get(`/api/v1/tenants?${query}`).expect(400);
+  });
+
+  it('reads deleted tenants, distinguishes missing IDs and validates UUID', async () => {
+    repository.findById.mockResolvedValueOnce(row({ status: 'DELETED' }));
+    expect((await api().get(`/api/v1/tenants/${id}`).expect(200)).body.data.status).toBe('DELETED');
+    repository.findById.mockResolvedValueOnce(null);
+    await api().get(`/api/v1/tenants/${id}`).expect(404);
+    await api().get('/api/v1/tenants/invalid').expect(400);
+  });
+
+  it('replaces content without changing status and maps write conflicts', async () => {
+    const result = await api().put(`/api/v1/tenants/${id}`).send({ name: ' Acme ', email: ' Contact@Acme.com ', slug: ' ACME ' }).expect(200);
+    expect(repository.update).toHaveBeenCalledWith(id, { name: 'Acme', email: 'contact@acme.com', slug: 'acme' });
+    expect(result.body.data).toMatchObject({ status: 'INACTIVE', packageId: null });
+    for (const body of [
+      { name: ' ', email: 'contact@acme.com', slug: 'acme' },
+      { name: 'Acme', email: 'bad', slug: 'acme' },
+      { name: 'Acme', slug: 'acme' },
+      { name: 'Acme', email: 'contact@acme.com', slug: 'bad_slug' },
+      { name: 'Acme', email: 'contact@acme.com', slug: 'acme', status: 'ACTIVE' },
+    ])
+      await api().put(`/api/v1/tenants/${id}`).send(body).expect(400);
+    repository.update.mockRejectedValueOnce(prismaError('P2002'));
+    await api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }).expect(409);
+    repository.update.mockRejectedValueOnce(prismaError('P2003'));
+    await api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme', packageId }).expect(400);
+    repository.update.mockRejectedValueOnce(prismaError('P2025'));
+    repository.findById.mockResolvedValueOnce(row({ status: 'DELETED' }));
+    await api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }).expect(409);
+    repository.update.mockRejectedValueOnce(prismaError('P2025'));
+    repository.findById.mockResolvedValueOnce(null);
+    await api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }).expect(404);
+  });
+
+  it('changes status, soft-deletes and restores as INACTIVE with conflict handling', async () => {
+    const changed = await api().patch(`/api/v1/tenants/${id}/status`).send({ status: 'INACTIVE' }).expect(200);
+    expect(changed.body.data.updatedAt).toBe('2026-11-16T01:00:00.000Z');
+    expect(repository.setStatus).toHaveBeenCalledWith(id, { not: 'DELETED' }, 'INACTIVE');
+    for (const body of [{ status: 'DELETED' }, { status: 'ACTIVE', name: 'Changed' }])
+      await api().patch(`/api/v1/tenants/${id}/status`).send(body).expect(400);
+    repository.setStatus.mockResolvedValueOnce(row({ status: 'DELETED' }));
+    expect((await api().delete(`/api/v1/tenants/${id}`).expect(200)).body.data.status).toBe('DELETED');
+    expect(repository.setStatus).toHaveBeenCalledWith(id, { not: 'DELETED' }, 'DELETED');
+    expect((await api().post(`/api/v1/tenants/${id}/restore`).expect(200)).body.data.status).toBe('INACTIVE');
+    expect(repository.setStatus).toHaveBeenCalledWith(id, 'DELETED', 'INACTIVE');
+    for (const call of [() => api().delete(`/api/v1/tenants/${id}`), () => api().post(`/api/v1/tenants/${id}/restore`)]) {
+      repository.setStatus.mockRejectedValueOnce(prismaError('P2025'));
+      await call().expect(409);
+      repository.setStatus.mockRejectedValueOnce(prismaError('P2025'));
+      repository.findById.mockResolvedValueOnce(null);
+      await call().expect(404);
+    }
+  });
+});

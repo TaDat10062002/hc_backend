@@ -156,6 +156,27 @@ Mỗi phần tử của `data` có dạng `{ "code": "category.delete", "name": 
 
 36 mã này hiện chỉ được lưu và trả về cho giao diện chọn quyền khi tạo gói. Việc chọn hoặc nhận một mã chưa thực thi quyền tương ứng; các thao tác xóa mềm, khôi phục và các chức năng nội dung chưa được triển khai bởi danh mục này.
 
+### Quản lý tenant
+
+Mọi API `/api/v1/tenants` yêu cầu cookie session của tài khoản hiện đang `ACTIVE` và có role `SUPERADMIN` trong database. Thiếu session hoặc tài khoản không hoạt động trả 401; role khác trả 403. Response thành công có dạng `{ "success": true, "message": "...", "data": ... }`.
+
+`POST /api/v1/tenants` nhận `name`, `email`, `slug`, `packageId` tùy chọn và trả 201 cùng tenant mới ở trạng thái `ACTIVE`. Ví dụ body: `{ "name": "Acme", "email": "contact@acme.com", "slug": "acme", "packageId": null }`. Tên được trim và không được rỗng; email bắt buộc, được trim, chuyển chữ thường và phải đúng định dạng; slug được trim, chuyển về chữ thường và chỉ gồm chữ thường, số, dấu gạch nối. `packageId` phải là UUID của gói tồn tại hoặc null. Email hoặc slug trùng trả 409 kể cả khi tenant cũ đã `DELETED`; gói không tồn tại hoặc body sai trả 400.
+
+`GET /api/v1/tenants` nhận `page` (mặc định 1), `limit` (mặc định 10, tối đa 100), `status` (`ACTIVE`, `INACTIVE`, `DELETED`) và `search` (tìm trong tên hoặc slug, không phân biệt hoa thường). Mặc định không trả tenant `DELETED`; gửi `status=DELETED` để xem tenant đã xóa. Kết quả sắp theo `createdAt` rồi `id` giảm dần. `data` gồm `items` và `pagination` như sau:
+
+```json
+{
+  "items": [{ "id": "22222222-2222-4222-8222-222222222222", "name": "Acme", "email": "contact@acme.com", "slug": "acme", "status": "ACTIVE", "packageId": null, "createdAt": "2026-11-16T00:00:00.000Z", "updatedAt": "2026-11-16T00:00:00.000Z" }],
+  "pagination": { "page": 1, "limit": 10, "total": 1, "totalPages": 1, "hasPrevious": false, "hasNext": false }
+}
+```
+
+`GET /api/v1/tenants/:id` trả tenant ở mọi trạng thái, kể cả `DELETED`; ID không tồn tại trả 404. `PUT /api/v1/tenants/:id` thay toàn bộ `name`, `email`, `slug`, `packageId` cho tenant chưa xóa, giữ nguyên `status`. Body ví dụ: `{ "name": "Acme", "email": "contact@acme.com", "slug": "acme", "packageId": null }`; bỏ `packageId` cũng gỡ liên kết gói. Body sai hoặc gói không tồn tại trả 400; tenant đã xóa, email hoặc slug trùng trả 409; ID không tồn tại trả 404.
+
+`PATCH /api/v1/tenants/:id/status` nhận duy nhất `{ "status": "ACTIVE" }` hoặc `INACTIVE`; tenant `DELETED` trả 409. `DELETE /api/v1/tenants/:id` xóa mềm bằng cách chuyển sang `DELETED` và giữ tenant cùng quan hệ user/gói. `POST /api/v1/tenants/:id/restore` chỉ nhận tenant `DELETED`, khôi phục về `INACTIVE` và giữ các quan hệ; không tự kích hoạt. Các thao tác thành công trả 200 cùng tenant và `updatedAt` mới. Gọi lặp khi trạng thái không phù hợp trả 409; ID không tồn tại trả 404. Body PATCH sai trả 400.
+
+Migration `add_tenant_email` trước tiên thêm cột email nullable và unique index để giữ tenant cũ. Cần gán email thật, duy nhất sau khi chuẩn hóa cho từng tenant hiện có, rồi chạy migration đặt cột `NOT NULL` trước khi triển khai bản ứng dụng yêu cầu email. Không dùng email tạm hoặc giả để backfill.
+
 ### Quản lý gói
 
 Các API `/api/v1/packages` yêu cầu session của tài khoản ACTIVE có role SUPERADMIN được gán rõ ràng. Thiếu session, tài khoản không tồn tại hoặc không ACTIVE trả 401; role khác trả 403. SUPERADMIN lấy mã quyền từ `GET /api/v1/system-permissions`, rồi tự chọn `permissionCodes` khi tạo từng gói. Không có bộ quyền được seed sẵn theo gói.

@@ -9,7 +9,9 @@ import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { Prisma } from '../../generated/prisma/client.js';
+import { SuperadminAuthService } from '../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../infrastructure/redis/redis.service.js';
+import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
 import { SuccessResponseInterceptor } from '../../common/response/success-response.interceptor.js';
 import { PackagesController } from './packages.controller.js';
 import { PackagesRepository } from './packages.repository.js';
@@ -70,6 +72,8 @@ describe('Packages API', () => {
         PackagesService,
         { provide: PackagesRepository, useValue: repository },
         { provide: RedisService, useValue: redis },
+        { provide: PrismaService, useValue: { users: { findUnique: repository.findUserRole } } },
+        SuperadminAuthService,
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
       ],
     }).compile();

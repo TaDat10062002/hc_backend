@@ -13,13 +13,6 @@ const detailInclude = {
 export class PackagesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findUserRole(userId: string) {
-    return this.prisma.users.findUnique({
-      where: { id: userId },
-      select: { status: true, roles: { select: { code: true } } },
-    });
-  }
-
   findPermissionCodes(codes: string[]) {
     return this.prisma.system_permissions.findMany({
       where: { code: { in: codes } },

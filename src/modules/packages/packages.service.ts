@@ -1,11 +1,10 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
-  UnauthorizedException,
 } from '@nestjs/common';
+import { SuperadminAuthService } from '../../common/auth/superadmin-auth.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { RedisService } from '../../infrastructure/redis/redis.service.js';
 import {
@@ -45,23 +44,11 @@ export class PackagesService {
   constructor(
     private readonly repository: PackagesRepository,
     private readonly redis: RedisService,
+    private readonly superadminAuth: SuperadminAuthService,
   ) {}
 
   async authorize(userId?: string): Promise<void> {
-    if (!userId) throw new UnauthorizedException('Sign in to manage packages.');
-    const user = await this.repository.findUserRole(userId);
-    if (!user)
-      throw new UnauthorizedException(
-        'Your session is no longer valid. Please sign in again.',
-      );
-    if (user.status !== 'ACTIVE')
-      throw new UnauthorizedException(
-        'Your account is inactive. Please contact an administrator.',
-      );
-    if (user.roles?.code !== 'SUPERADMIN')
-      throw new ForbiddenException(
-        'Only SUPERADMIN accounts can manage packages.',
-      );
+    await this.superadminAuth.authorize(userId, 'packages');
   }
 
   async create(userId: string | undefined, dto: CreatePackageDto) {
