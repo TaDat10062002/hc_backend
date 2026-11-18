@@ -167,6 +167,11 @@ export class TenantsService {
     }
   }
 
+  async deleteMany(userId: string | undefined, selectedIds: string[]) {
+    await this.authorize(userId);
+    return this.repository.markDeletedMany(selectedIds);
+  }
+
   async restore(userId: string | undefined, id: string) {
     await this.authorize(userId);
     try {

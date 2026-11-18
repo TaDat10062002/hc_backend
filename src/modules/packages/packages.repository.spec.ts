@@ -115,6 +115,20 @@ describe('PackagesRepository', () => {
     });
   });
 
+  it('bulk deletes selected inactive packages without tenant references in one query', async () => {
+    deleteMany.mockResolvedValue({ count: 1 });
+    await expect(
+      repository.deleteInactiveMany(['package-1', 'package-2']),
+    ).resolves.toEqual({ count: 1 });
+    expect(deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        id: { in: ['package-1', 'package-2'] },
+        status: 'INACTIVE',
+        tenants: { none: {} },
+      },
+    });
+  });
+
   it('locks the package before checking status and tenant references, then replaces all permission links', async () => {
     const data = {
       code: 'ULTRA',

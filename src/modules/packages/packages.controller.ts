@@ -27,6 +27,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { ResponseMessage } from '../../common/response/response-message.decorator.js';
+import { BulkDeleteDto } from '../../common/dto/bulk-delete.dto.js';
 import {
   CreatePackageDto,
   ListPackagesQueryDto,
@@ -86,7 +87,8 @@ export class PackagesController {
 
   @Get()
   @ApiOperation({
-    summary: 'List packages with pagination, status filter and code or name search',
+    summary:
+      'List packages with pagination, status filter and code or name search',
   })
   @ApiOkResponse({
     description: 'Items and pagination metadata.',
@@ -212,6 +214,30 @@ export class PackagesController {
     @Body() dto: UpdatePackageStatusDto,
   ) {
     return this.packages.updateStatus(request.session?.userId, id, dto);
+  }
+
+  @Delete('bulk')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Delete selected inactive packages without tenant references',
+    description:
+      'IDs that are missing, active, or referenced by tenants are skipped. The response count is the number deleted.',
+  })
+  @ApiOkResponse({
+    description: 'Number of packages deleted.',
+    schema: {
+      example: {
+        success: true,
+        message: 'Packages deleted successfully',
+        data: { count: 2 },
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'Invalid selectedIds.' })
+  @ApiConflictResponse({ description: 'A package gained a tenant reference.' })
+  @ResponseMessage('Packages deleted successfully')
+  deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
+    return this.packages.deleteMany(request.session?.userId, dto.selectedIds);
   }
 
   @Delete(':id')

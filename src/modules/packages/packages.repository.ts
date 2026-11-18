@@ -143,4 +143,10 @@ export class PackagesRepository {
       where: { id, status: 'INACTIVE', tenants: { none: {} } },
     });
   }
+
+  deleteInactiveMany(ids: string[]) {
+    return this.prisma.packages.deleteMany({
+      where: { id: { in: ids }, status: 'INACTIVE', tenants: { none: {} } },
+    });
+  }
 }

@@ -7,8 +7,9 @@ describe('TenantsRepository', () => {
   const findMany = vi.fn();
   const count = vi.fn();
   const update = vi.fn();
+  const updateMany = vi.fn();
   const prisma = {
-    tenants: { findMany, count, update },
+    tenants: { findMany, count, update, updateMany },
     $transaction: vi.fn(async (queries: unknown[]) => queries),
   } as unknown as PrismaService;
   const repository = new TenantsRepository(prisma);
@@ -17,6 +18,15 @@ describe('TenantsRepository', () => {
     findMany.mockReset().mockResolvedValue([]);
     count.mockReset().mockResolvedValue(0);
     update.mockReset().mockResolvedValue({ id });
+    updateMany.mockReset().mockResolvedValue({ count: 1 });
+  });
+
+  it('bulk marks only selected non-deleted tenants as DELETED in one query', async () => {
+    await expect(repository.markDeletedMany([id])).resolves.toEqual({ count: 1 });
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: { in: [id] }, status: { not: 'DELETED' } },
+      data: { status: 'DELETED', updated_at: expect.any(Date) },
+    });
   });
 
   it('uses identical filters for list and count with stable order', async () => {

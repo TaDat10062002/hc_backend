@@ -6,7 +6,12 @@ import { PrismaService } from '../../infrastructure/database/prisma/prisma.servi
 export class TenantsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(data: { name: string; email: string; slug: string; packageId?: string | null }) {
+  create(data: {
+    name: string;
+    email: string;
+    slug: string;
+    packageId?: string | null;
+  }) {
     return this.prisma.tenants.create({
       data: {
         name: data.name,
@@ -46,7 +51,12 @@ export class TenantsRepository {
 
   update(
     id: string,
-    data: { name: string; email: string; slug: string; packageId?: string | null },
+    data: {
+      name: string;
+      email: string;
+      slug: string;
+      packageId?: string | null;
+    },
   ) {
     return this.prisma.tenants.update({
       where: { id, status: { not: 'DELETED' } },
@@ -68,6 +78,13 @@ export class TenantsRepository {
     return this.prisma.tenants.update({
       where: { id, status: current },
       data: { status, updated_at: new Date() },
+    });
+  }
+
+  markDeletedMany(ids: string[]) {
+    return this.prisma.tenants.updateMany({
+      where: { id: { in: ids }, status: { not: 'DELETED' } },
+      data: { status: 'DELETED', updated_at: new Date() },
     });
   }
 }

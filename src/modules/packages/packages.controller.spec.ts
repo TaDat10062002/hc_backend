@@ -37,9 +37,11 @@ describe('Packages API', () => {
   const redis = {
     client: {
       get: vi.fn(async (key: string) => cache.get(key) ?? null),
-      set: vi.fn(async (key: string, value: string, _options: { EX: number }) => {
-        cache.set(key, value);
-      }),
+      set: vi.fn(
+        async (key: string, value: string, _options: { EX: number }) => {
+          cache.set(key, value);
+        },
+      ),
       incr: vi.fn(async (key: string) => {
         const next = Number(cache.get(key) ?? 0) + 1;
         cache.set(key, String(next));
@@ -56,6 +58,7 @@ describe('Packages API', () => {
     updateStatus: vi.fn(),
     updateInactive: vi.fn(),
     deleteInactive: vi.fn(),
+    deleteInactiveMany: vi.fn(),
   };
   const validCreate = {
     code: ' pro ',
@@ -72,7 +75,10 @@ describe('Packages API', () => {
         PackagesService,
         { provide: PackagesRepository, useValue: repository },
         { provide: RedisService, useValue: redis },
-        { provide: PrismaService, useValue: { users: { findUnique: repository.findUserRole } } },
+        {
+          provide: PrismaService,
+          useValue: { users: { findUnique: repository.findUserRole } },
+        },
         SuperadminAuthService,
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
       ],
@@ -122,6 +128,7 @@ describe('Packages API', () => {
       package: row({ status: 'INACTIVE' }),
     });
     repository.deleteInactive.mockResolvedValue({ count: 1 });
+    repository.deleteInactiveMany.mockResolvedValue({ count: 1 });
   });
   afterAll(async () => {
     await app.close();
@@ -137,6 +144,10 @@ describe('Packages API', () => {
         .patch(`/api/v1/packages/${id}/status`)
         .send({ status: 'INACTIVE' }),
     () => authed().delete(`/api/v1/packages/${id}`),
+    () =>
+      authed()
+        .delete('/api/v1/packages/bulk')
+        .send({ selectedIds: [id] }),
   ];
 
   it('requires an ACTIVE SUPERADMIN session on every route', async () => {
@@ -161,6 +172,7 @@ describe('Packages API', () => {
     expect(repository.create).not.toHaveBeenCalled();
     expect(repository.list).not.toHaveBeenCalled();
     expect(repository.deleteInactive).not.toHaveBeenCalled();
+    expect(repository.deleteInactiveMany).not.toHaveBeenCalled();
     expect(repository.updateInactive).not.toHaveBeenCalled();
     repository.findUserRole.mockResolvedValue({
       status: 'ACTIVE',
@@ -609,7 +621,9 @@ describe('Packages API', () => {
         },
       },
     });
-    expect(document.paths['/api/v1/packages']?.get?.responses?.['200']).toMatchObject({
+    expect(
+      document.paths['/api/v1/packages']?.get?.responses?.['200'],
+    ).toMatchObject({
       content: {
         'application/json': {
           example: {
@@ -665,5 +679,60 @@ describe('Packages API', () => {
       },
     });
     expect(document.paths['/api/v1/packages/{id}']?.patch).toBeUndefined();
+    expect(
+      document.paths['/api/v1/packages/bulk']?.delete?.requestBody,
+    ).toBeDefined();
+  });
+
+  it('bulk deletes selected packages, invalidates cache, and validates IDs', async () => {
+    const response = await authed()
+      .delete('/api/v1/packages/bulk')
+      .set('x-test-session', '1')
+      .send({ selectedIds: [id] })
+      .expect(200);
+    expect(response.body.data).toEqual({ count: 1 });
+    expect(repository.deleteInactiveMany).toHaveBeenCalledExactlyOnceWith([id]);
+    expect(redis.client.incr).toHaveBeenCalledWith('packages:cache:version');
+
+    for (const body of [
+      { selectedIds: [] },
+      { selectedIds: [id, id] },
+      { selectedIds: ['invalid'] },
+      { selectedIds: [id], extra: true },
+    ]) {
+      await authed().delete('/api/v1/packages/bulk').send(body).expect(400);
+    }
+    expect(repository.deleteInactiveMany).toHaveBeenCalledTimes(1);
+
+    redis.client.incr.mockClear();
+    repository.deleteInactiveMany.mockResolvedValueOnce({ count: 0 });
+    await authed()
+      .delete('/api/v1/packages/bulk')
+      .set('x-test-session', '1')
+      .send({ selectedIds: [id] })
+      .expect(200);
+    expect(redis.client.incr).not.toHaveBeenCalled();
+  });
+
+  it('accepts up to 100 selected package IDs', async () => {
+    const selectedIds = Array.from(
+      { length: 101 },
+      (_, index) =>
+        `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    await authed()
+      .delete('/api/v1/packages/bulk')
+      .set('x-test-session', '1')
+      .send({ selectedIds: selectedIds.slice(0, 100) })
+      .expect(200);
+    expect(repository.deleteInactiveMany).toHaveBeenCalledExactlyOnceWith(
+      selectedIds.slice(0, 100),
+    );
+    await authed()
+      .delete('/api/v1/packages/bulk')
+      .set('x-test-session', '1')
+      .send({ selectedIds })
+      .expect(400);
+    expect(repository.deleteInactiveMany).toHaveBeenCalledTimes(1);
   });
 });

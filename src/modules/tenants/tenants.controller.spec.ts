@@ -24,7 +24,7 @@ describe('Tenants API', () => {
   const auth = { authorize: vi.fn() };
   const repository = {
     create: vi.fn(), findById: vi.fn(), list: vi.fn(),
-    update: vi.fn(), setStatus: vi.fn(),
+    update: vi.fn(), setStatus: vi.fn(), markDeletedMany: vi.fn(),
   };
   const api = () => request(app.getHttpServer());
 
@@ -55,6 +55,7 @@ describe('Tenants API', () => {
     repository.list.mockResolvedValue([[row()], 1]);
     repository.update.mockResolvedValue(row({ status: 'INACTIVE', package_id: null }));
     repository.setStatus.mockResolvedValue(row({ status: 'INACTIVE', updated_at: new Date('2026-11-16T01:00:00Z') }));
+    repository.markDeletedMany.mockResolvedValue({ count: 1 });
   });
 
   it('registers all routes and delegates authorization', async () => {
@@ -64,22 +65,24 @@ describe('Tenants API', () => {
       () => api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
       () => api().patch(`/api/v1/tenants/${id}/status`).send({ status: 'INACTIVE' }),
       () => api().delete(`/api/v1/tenants/${id}`), () => api().post(`/api/v1/tenants/${id}/restore`),
+      () => api().delete('/api/v1/tenants/bulk').send({ selectedIds: [id] }),
     ];
     for (const [index, call] of calls.entries()) await call().set('x-test-session', '1').expect(index === 0 ? 201 : 200);
-    expect(auth.authorize).toHaveBeenCalledTimes(7);
+    expect(auth.authorize).toHaveBeenCalledTimes(8);
     expect(auth.authorize).toHaveBeenCalledWith('user-1', 'tenants');
   });
 
   it('documents all tenant routes and response examples', () => {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     const paths = document.paths;
-    expect(Object.keys(paths).filter((path) => path.startsWith('/api/v1/tenants'))).toHaveLength(4);
+    expect(Object.keys(paths).filter((path) => path.startsWith('/api/v1/tenants'))).toHaveLength(5);
     expect(paths['/api/v1/tenants']?.post?.responses?.['201']).toBeDefined();
     expect(paths['/api/v1/tenants']?.get?.responses?.['200']).toBeDefined();
     expect(paths['/api/v1/tenants/{id}']?.put?.responses?.['200']).toBeDefined();
     expect(paths['/api/v1/tenants/{id}/status']?.patch?.responses?.['409']).toBeDefined();
     expect(paths['/api/v1/tenants/{id}']?.delete?.responses?.['409']).toBeDefined();
     expect(paths['/api/v1/tenants/{id}/restore']?.post?.responses?.['200']).toBeDefined();
+    expect(paths['/api/v1/tenants/bulk']?.delete?.requestBody).toBeDefined();
   });
 
   it('creates normalized tenant, rejects invalid bodies, duplicate slugs and missing package', async () => {
@@ -161,5 +164,28 @@ describe('Tenants API', () => {
       repository.findById.mockResolvedValueOnce(null);
       await call().expect(404);
     }
+  });
+
+  it('bulk soft deletes selected tenants and validates IDs', async () => {
+    const result = await api().delete('/api/v1/tenants/bulk').send({ selectedIds: [id] }).expect(200);
+    expect(result.body.data).toEqual({ count: 1 });
+    expect(repository.markDeletedMany).toHaveBeenCalledExactlyOnceWith([id]);
+    expect(auth.authorize).toHaveBeenCalledWith(undefined, 'tenants');
+    for (const body of [
+      { selectedIds: [] },
+      { selectedIds: [id, id] },
+      { selectedIds: ['invalid'] },
+      { selectedIds: [id], extra: true },
+    ]) await api().delete('/api/v1/tenants/bulk').send(body).expect(400);
+    expect(repository.markDeletedMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects more than 100 selected tenant IDs', async () => {
+    const selectedIds = Array.from(
+      { length: 101 },
+      (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    await api().delete('/api/v1/tenants/bulk').send({ selectedIds }).expect(400);
+    expect(repository.markDeletedMany).not.toHaveBeenCalled();
   });
 });

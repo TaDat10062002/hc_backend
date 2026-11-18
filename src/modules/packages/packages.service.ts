@@ -217,6 +217,19 @@ export class PackagesService {
     );
   }
 
+  async deleteMany(userId: string | undefined, selectedIds: string[]) {
+    await this.authorize(userId);
+    try {
+      const result = await this.repository.deleteInactiveMany(selectedIds);
+      if (result.count > 0) await this.invalidateCache();
+      return result;
+    } catch (error) {
+      if (this.isPrismaError(error, 'P2003'))
+        throw new ConflictException('Package is used by a tenant.');
+      throw error;
+    }
+  }
+
   private async cacheVersion(): Promise<string> {
     return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
   }

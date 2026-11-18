@@ -27,6 +27,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { ResponseMessage } from '../../common/response/response-message.decorator.js';
+import { BulkDeleteDto } from '../../common/dto/bulk-delete.dto.js';
 import {
   CreateTenantDto,
   ListTenantsQueryDto,
@@ -187,6 +188,23 @@ export class TenantsController {
     @Body() dto: UpdateTenantStatusDto,
   ) {
     return this.tenants.updateStatus(request.session?.userId, id, dto);
+  }
+
+  @Delete('bulk')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Soft-delete selected non-deleted tenants',
+    description:
+      'IDs that are missing or already deleted are skipped. The response count is the number changed to DELETED.',
+  })
+  @ApiOkResponse({
+    description: 'Number of tenants changed to DELETED.',
+    content: response('Tenants deleted successfully', { count: 2 }),
+  })
+  @ApiBadRequestResponse({ description: 'Invalid selectedIds.' })
+  @ResponseMessage('Tenants deleted successfully')
+  deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
+    return this.tenants.deleteMany(request.session?.userId, dto.selectedIds);
   }
 
   @Delete(':id')
