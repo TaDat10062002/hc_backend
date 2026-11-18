@@ -7,11 +7,13 @@ import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { SuccessResponseInterceptor } from '../../common/response/success-response.interceptor.js';
 import { SuperadminAuthService } from '../../common/auth/superadmin-auth.service.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 import { TenantsController } from './tenants.controller.js';
 import { TenantsRepository } from './tenants.repository.js';
 import { TenantsService } from './tenants.service.js';
 
 const id = '22222222-2222-4222-8222-222222222222';
+const missingId = '33333333-3333-4333-8333-333333333333';
 const packageId = '11111111-1111-4111-8111-111111111111';
 const row = (overrides: Record<string, unknown> = {}) => ({
   id, name: 'Acme', email: 'contact@acme.com', slug: 'acme', status: 'ACTIVE', package_id: packageId,
@@ -22,6 +24,20 @@ const prismaError = (code: string) => new Prisma.PrismaClientKnownRequestError(c
 describe('Tenants API', () => {
   let app: INestApplication;
   const auth = { authorize: vi.fn() };
+  const cache = new Map<string, string>();
+  const redis = {
+    client: {
+      get: vi.fn(async (key: string) => cache.get(key) ?? null),
+      set: vi.fn(async (key: string, value: string, _options: { EX: number }) => {
+        cache.set(key, value);
+      }),
+      incr: vi.fn(async (key: string) => {
+        const next = Number(cache.get(key) ?? 0) + 1;
+        cache.set(key, String(next));
+        return next;
+      }),
+    },
+  };
   const repository = {
     create: vi.fn(), findById: vi.fn(), list: vi.fn(),
     update: vi.fn(), setStatus: vi.fn(), markDeletedMany: vi.fn(),
@@ -33,6 +49,7 @@ describe('Tenants API', () => {
       controllers: [TenantsController],
       providers: [TenantsService, { provide: TenantsRepository, useValue: repository },
         { provide: SuperadminAuthService, useValue: auth },
+        { provide: RedisService, useValue: redis },
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor }],
     }).compile();
     app = module.createNestApplication();
@@ -48,6 +65,8 @@ describe('Tenants API', () => {
   });
   afterAll(async () => app.close());
   beforeEach(() => {
+    cache.clear();
+    Object.values(redis.client).forEach((mock) => mock.mockClear());
     Object.values(repository).forEach((mock) => mock.mockReset());
     auth.authorize.mockReset();
     repository.create.mockResolvedValue(row());
@@ -56,6 +75,49 @@ describe('Tenants API', () => {
     repository.update.mockResolvedValue(row({ status: 'INACTIVE', package_id: null }));
     repository.setStatus.mockResolvedValue(row({ status: 'INACTIVE', updated_at: new Date('2026-11-16T01:00:00Z') }));
     repository.markDeletedMany.mockResolvedValue({ count: 1 });
+  });
+
+  it('caches tenant lists and details for one hour', async () => {
+    const service = app.get(TenantsService);
+    await service.list('user-1', { search: ' acme ' });
+    await service.list('user-1', { search: 'acme' });
+    expect(repository.list).toHaveBeenCalledOnce();
+    await service.list('user-1', { search: 'other' });
+    expect(repository.list).toHaveBeenCalledTimes(2);
+
+    await service.findOne('user-1', id);
+    await service.findOne('user-1', id);
+    expect(repository.findById).toHaveBeenCalledOnce();
+    expect(redis.client.set).toHaveBeenCalledTimes(3);
+    for (const [, , options] of redis.client.set.mock.calls)
+      expect(options).toEqual({ EX: 3600 });
+    expect(auth.authorize).toHaveBeenCalledTimes(5);
+  });
+
+  it('invalidates tenant caches after successful writes', async () => {
+    const service = app.get(TenantsService);
+    await service.list('user-1', {});
+    await service.findOne('user-1', id);
+    const writes = [
+      () => service.create('user-1', { name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
+      () => service.update('user-1', id, { name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
+      () => service.updateStatus('user-1', id, { status: 'INACTIVE' }),
+      () => service.delete('user-1', id),
+      () => service.restore('user-1', id),
+      () => service.deleteMany('user-1', [id]),
+    ];
+    for (const [index, write] of writes.entries()) {
+      await write();
+      expect(redis.client.incr).toHaveBeenCalledTimes(index + 1);
+      await service.list('user-1', {});
+      await service.findOne('user-1', id);
+      expect(repository.list).toHaveBeenCalledTimes(index + 2);
+      expect(repository.findById).toHaveBeenCalledTimes(index + 2);
+    }
+    expect(redis.client.incr).toHaveBeenCalledWith('tenants:cache:version');
+    repository.markDeletedMany.mockResolvedValueOnce({ count: 0 });
+    await service.deleteMany('user-1', [id]);
+    expect(redis.client.incr).toHaveBeenCalledTimes(writes.length);
   });
 
   it('registers all routes and delegates authorization', async () => {
@@ -118,7 +180,7 @@ describe('Tenants API', () => {
     repository.findById.mockResolvedValueOnce(row({ status: 'DELETED' }));
     expect((await api().get(`/api/v1/tenants/${id}`).expect(200)).body.data.status).toBe('DELETED');
     repository.findById.mockResolvedValueOnce(null);
-    await api().get(`/api/v1/tenants/${id}`).expect(404);
+    await api().get(`/api/v1/tenants/${missingId}`).expect(404);
     await api().get('/api/v1/tenants/invalid').expect(400);
   });
 

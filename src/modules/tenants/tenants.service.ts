@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import { SuperadminAuthService } from '../../common/auth/superadmin-auth.service.js';
+import { RedisService } from '../../infrastructure/redis/redis.service.js';
 import {
   CreateTenantDto,
   ListTenantsQueryDto,
@@ -14,12 +15,36 @@ import {
 } from './dto/tenant.dto.js';
 import { TenantsRepository } from './tenants.repository.js';
 
+const CACHE_VERSION_KEY = 'tenants:cache:version';
+const CACHE_TTL_SECONDS = 60 * 60;
+
+export interface TenantListResult {
+  items: ReturnType<TenantsService['detail']>[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasPrevious: boolean;
+    hasNext: boolean;
+  };
+}
+
 @Injectable()
 export class TenantsService {
   constructor(
     private readonly repository: TenantsRepository,
+    private readonly redis: RedisService,
     private readonly auth: SuperadminAuthService,
   ) {}
+
+  private async cacheVersion(): Promise<string> {
+    return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
+  }
+
+  private async invalidateCache(): Promise<void> {
+    await this.redis.client.incr(CACHE_VERSION_KEY);
+  }
 
   private async authorize(userId?: string) {
     await this.auth.authorize(userId, 'tenants');
@@ -57,7 +82,9 @@ export class TenantsService {
   async create(userId: string | undefined, dto: CreateTenantDto) {
     await this.authorize(userId);
     try {
-      return this.detail(await this.repository.create(dto));
+      const row = await this.repository.create(dto);
+      await this.invalidateCache();
+      return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
         throw new ConflictException('Tenant email or slug already exists.');
@@ -67,7 +94,10 @@ export class TenantsService {
     }
   }
 
-  async list(userId: string | undefined, query: ListTenantsQueryDto) {
+  async list(
+    userId: string | undefined,
+    query: ListTenantsQueryDto,
+  ): Promise<TenantListResult> {
     await this.authorize(userId);
     const page = Number(query.page ?? 1);
     const limit = Number(query.limit ?? 10);
@@ -80,14 +110,20 @@ export class TenantsService {
       (page - 1) * limit > Number.MAX_SAFE_INTEGER
     )
       throw new BadRequestException('Invalid page or limit.');
+    const search = query.search?.trim();
+    const version = await this.cacheVersion();
+    const key = `tenants:list:${version}:${JSON.stringify([page, limit, query.status ?? null, search ?? null])}`;
+    const cached = await this.redis.client.get(key);
+
+    if (cached) return JSON.parse(cached) as TenantListResult;
     const [items, total] = await this.repository.list(
       page,
       limit,
       query.status,
-      query.search?.trim(),
+      search,
     );
     const totalPages = Math.ceil(total / limit);
-    return {
+    const result = {
       items: items.map((item) => this.detail(item)),
       pagination: {
         page,
@@ -98,19 +134,34 @@ export class TenantsService {
         hasNext: page < totalPages,
       },
     };
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
   async findOne(userId: string | undefined, id: string) {
     await this.authorize(userId);
+    const version = await this.cacheVersion();
+    const key = `tenants:detail:${version}:${id}`;
+    const cached = await this.redis.client.get(key);
+    if (cached)
+      return JSON.parse(cached) as ReturnType<TenantsService['detail']>;
     const row = await this.repository.findById(id);
     if (!row) throw new NotFoundException('Tenant not found.');
-    return this.detail(row);
+    const result = this.detail(row);
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
   async update(userId: string | undefined, id: string, dto: UpdateTenantDto) {
     await this.authorize(userId);
     try {
-      return this.detail(await this.repository.update(id, dto));
+      const row = await this.repository.update(id, dto);
+      await this.invalidateCache();
+      return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
@@ -134,9 +185,13 @@ export class TenantsService {
   ) {
     await this.authorize(userId);
     try {
-      return this.detail(
-        await this.repository.setStatus(id, { not: 'DELETED' }, dto.status),
+      const row = await this.repository.setStatus(
+        id,
+        { not: 'DELETED' },
+        dto.status,
       );
+      await this.invalidateCache();
+      return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
@@ -152,9 +207,13 @@ export class TenantsService {
   async delete(userId: string | undefined, id: string) {
     await this.authorize(userId);
     try {
-      return this.detail(
-        await this.repository.setStatus(id, { not: 'DELETED' }, 'DELETED'),
+      const row = await this.repository.setStatus(
+        id,
+        { not: 'DELETED' },
+        'DELETED',
       );
+      await this.invalidateCache();
+      return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
@@ -169,15 +228,17 @@ export class TenantsService {
 
   async deleteMany(userId: string | undefined, selectedIds: string[]) {
     await this.authorize(userId);
-    return this.repository.markDeletedMany(selectedIds);
+    const result = await this.repository.markDeletedMany(selectedIds);
+    if (result.count > 0) await this.invalidateCache();
+    return result;
   }
 
   async restore(userId: string | undefined, id: string) {
     await this.authorize(userId);
     try {
-      return this.detail(
-        await this.repository.setStatus(id, 'DELETED', 'INACTIVE'),
-      );
+      const row = await this.repository.setStatus(id, 'DELETED', 'INACTIVE');
+      await this.invalidateCache();
+      return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
