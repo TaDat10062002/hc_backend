@@ -41,10 +41,32 @@ export class TenantRegistrationsRepository {
     limit: number,
     tenantId?: string,
     status?: tenant_registration_status,
+    search?: string,
   ) {
     const where: Prisma.tenant_registrationsWhereInput = {
       ...(tenantId ? { tenant_id: tenantId } : {}),
       ...(status ? { status } : {}),
+      ...(search
+        ? {
+            OR: [
+              {
+                tenants: {
+                  is: { email: { contains: search, mode: 'insensitive' } },
+                },
+              },
+              {
+                packages: {
+                  is: { code: { contains: search, mode: 'insensitive' } },
+                },
+              },
+              {
+                packages: {
+                  is: { name: { contains: search, mode: 'insensitive' } },
+                },
+              },
+            ],
+          }
+        : {}),
     };
     return this.prisma.$transaction([
       this.prisma.tenant_registrations.findMany({
@@ -71,4 +93,99 @@ export class TenantRegistrationsRepository {
       where: { id, status: 'PENDING' },
     });
   }
+
+  deletePendingMany(ids: string[]) {
+    return this.prisma.tenant_registrations.deleteMany({
+      where: { id: { in: ids }, status: 'PENDING' },
+    });
+  }
+
+  activate(
+    id: string,
+    startedAt: Date,
+    endedAt: Date,
+    passwordHash: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE
+      `;
+      if (locked.length === 0) return { kind: 'missing' } as const;
+
+      const registration = await tx.tenant_registrations.findUnique({
+        where: { id },
+        include: {
+          tenants: { select: { name: true, email: true } },
+          packages: {
+            include: {
+              package_permissions: {
+                include: { system_permissions: true },
+                orderBy: { permission_code: 'asc' },
+              },
+            },
+          },
+        },
+      });
+      if (!registration) return { kind: 'missing' } as const;
+      if (registration.status !== 'PENDING') return { kind: 'active' } as const;
+      const role = await tx.roles.findUnique({
+        where: { code: 'ADMIN' },
+        select: { id: true },
+      });
+
+      if (!role) throw new Error('ADMIN role is missing.');
+
+      const admin = await tx.users.create({
+        data: {
+          email: registration.tenants.email,
+          name: registration.tenants.name,
+          password_hash: passwordHash,
+          tenant_id: registration.tenant_id,
+          role_id: role.id,
+          status: 'ACTIVE',
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          tenant_id: true,
+          status: true,
+          created_at: true,
+          updated_at: true,
+        },
+      });
+
+      const permissions = registration.packages.package_permissions.map(
+        ({ system_permissions: permission }) => ({
+          tenant_id: registration.tenant_id,
+          permission_code: permission.code,
+          name: permission.name,
+          description: permission.description,
+          group_code: permission.group_code,
+          display_order: permission.display_order,
+        }),
+      );
+      if (permissions.length > 0) {
+        await tx.tenant_permissions.createMany({ data: permissions });
+      }
+
+      const updated = await tx.tenant_registrations.update({
+        where: { id, status: 'PENDING' },
+        data: {
+          status: 'ACTIVE',
+          started_at: startedAt,
+          ended_at: endedAt,
+          updated_at: new Date(),
+        },
+        include: detailInclude,
+      });
+      return {
+        kind: 'activated',
+        registration: updated,
+        admin,
+        permissions,
+      } as const;
+    });
+  }
+
 }

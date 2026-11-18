@@ -88,6 +88,28 @@ export class PackagesRepository {
     });
   }
 
+  deactivateUnused(id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "packages" WHERE "id" = ${id}::uuid FOR UPDATE
+      `;
+      if (locked.length === 0) return { kind: 'missing' } as const;
+
+      const registration = await tx.tenant_registrations.findFirst({
+        where: { package_id: id },
+        select: { id: true },
+      });
+      if (registration) return { kind: 'in_use' } as const;
+
+      const item = await tx.packages.update({
+        where: { id },
+        data: { status: 'INACTIVE', updated_at: new Date() },
+        include: detailInclude,
+      });
+      return { kind: 'updated', item } as const;
+    });
+  }
+
   updateInactive(
     id: string,
     data: {
@@ -146,7 +168,11 @@ export class PackagesRepository {
 
   deleteInactiveMany(ids: string[]) {
     return this.prisma.packages.deleteMany({
-      where: { id: { in: ids }, status: 'INACTIVE', tenant_registrations: { none: {} } },
+      where: {
+        id: { in: ids },
+        status: 'INACTIVE',
+        tenant_registrations: { none: {} },
+      },
     });
   }
 }

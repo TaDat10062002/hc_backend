@@ -148,12 +148,22 @@ export class PackagesService {
   ) {
     await this.authorize(userId);
     try {
-      const item = await this.repository.updateStatus(id, dto.status);
+      const item = dto.status === 'INACTIVE'
+        ? await this.repository.deactivateUnused(id).then((result) => {
+            if (result.kind === 'missing')
+              throw new NotFoundException('Package not found.');
+            if (result.kind === 'in_use')
+              throw new ConflictException('Package is used by a tenant registration.');
+            return result.item;
+          })
+        : await this.repository.updateStatus(id, dto.status);
       await this.invalidateCache();
       return this.detail(item);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025'))
         throw new NotFoundException('Package not found.');
+      if (this.isPrismaError(error, 'P2034'))
+        throw new ConflictException('Package changed concurrently. Retry.');
       throw error;
     }
   }

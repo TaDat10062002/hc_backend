@@ -19,6 +19,7 @@ model tenants {
   updated_at DateTime      @default(now()) @db.Timestamptz(6)
   users      users[]
   tenant_registrations tenant_registrations?
+  tenant_permissions tenant_permissions[]
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -77,10 +78,25 @@ model tenant_registrations {
   tenant_id  String                     @unique @db.Uuid
   package_id String                     @db.Uuid
   status     tenant_registration_status @default(PENDING)
+  started_at DateTime?                  @db.Timestamptz(6)
+  ended_at   DateTime?                  @db.Timestamptz(6)
   created_at DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at DateTime                   @default(now()) @db.Timestamptz(6)
   tenants    tenants                    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   packages   packages                   @relation(fields: [package_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+}
+
+/// Activation dates are constrained by tenant_registrations_activation_dates_check in SQL migrations.
+model tenant_permissions {
+  tenant_id       String  @db.Uuid
+  permission_code String  @db.VarChar(100)
+  name            String  @db.VarChar(150)
+  description     String  @db.Text
+  group_code      String  @db.VarChar(40)
+  display_order   Int
+  tenants         tenants @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenant_id, permission_code])
 }
 
 model package_permissions {

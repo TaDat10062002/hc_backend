@@ -18,6 +18,7 @@ const packageId = '11111111-1111-4111-8111-111111111111';
 const otherId = '44444444-4444-4444-8444-444444444444';
 const row = (overrides: Record<string, unknown> = {}) => ({
   id, tenant_id: tenantId, package_id: packageId, status: 'PENDING',
+  started_at: null, ended_at: null,
   created_at: new Date('2026-11-18T00:00:00Z'),
   updated_at: new Date('2026-11-18T00:00:00Z'),
   tenants: { email: 'contact@acme.com' },
@@ -31,7 +32,8 @@ describe('Tenant registrations API', () => {
   const findUser = vi.fn();
   const repository = {
     create: vi.fn(), findById: vi.fn(), list: vi.fn(),
-    updatePending: vi.fn(), deletePending: vi.fn(),
+    updatePending: vi.fn(), deletePending: vi.fn(), deletePendingMany: vi.fn(),
+    activate: vi.fn(),
   };
   const api = () => request(app.getHttpServer());
 
@@ -70,6 +72,13 @@ describe('Tenant registrations API', () => {
     repository.list.mockResolvedValue([[row()], 1]);
     repository.updatePending.mockResolvedValue(row({ updated_at: new Date('2026-11-18T01:00:00Z') }));
     repository.deletePending.mockResolvedValue({ count: 1 });
+    repository.deletePendingMany.mockResolvedValue({ count: 1 });
+    repository.activate.mockResolvedValue({
+      kind: 'activated',
+      registration: row({ status: 'ACTIVE', started_at: new Date('2026-11-18T00:00:00Z'), ended_at: new Date('2027-11-18T00:00:00Z') }),
+      admin: { id: otherId, name: 'Acme', email: 'contact@acme.com', tenant_id: tenantId, status: 'ACTIVE', created_at: new Date(), updated_at: new Date() },
+      permissions: [{ permission_code: 'user.read', name: 'Xem người dùng', description: 'Xem', group_code: 'user', display_order: 10 }],
+    });
   });
 
   it('requires current ACTIVE SUPERADMIN for every route', async () => {
@@ -79,6 +88,8 @@ describe('Tenant registrations API', () => {
       () => api().get(`/api/v1/tenant-registrations/${id}`),
       () => api().put(`/api/v1/tenant-registrations/${id}`).send({ packageId }),
       () => api().delete(`/api/v1/tenant-registrations/${id}`),
+      () => api().delete('/api/v1/tenant-registrations/bulk').send({ selectedIds: [id] }),
+      () => api().post(`/api/v1/tenant-registrations/${id}/active`).send({ startedAt: '2026-11-18T00:00:00Z', endedAt: '2027-11-18T00:00:00Z' }),
     ];
     for (const call of routes()) await call().expect(401);
     for (const user of [null, { status: 'INACTIVE', roles: { code: 'SUPERADMIN' } }]) {
@@ -127,7 +138,7 @@ describe('Tenant registrations API', () => {
     repository.list.mockResolvedValueOnce([[row({ tenants: { email: 'new@acme.com' } })], 3]);
     const result = await api().get(`/api/v1/tenant-registrations?page=2&limit=1&tenantId=${tenantId}&status=PENDING`)
       .set('x-test-session', '1').expect(200);
-    expect(repository.list).toHaveBeenCalledWith(2, 1, tenantId, 'PENDING');
+    expect(repository.list).toHaveBeenCalledWith(2, 1, tenantId, 'PENDING', undefined);
     expect(result.body.data.items[0]).toMatchObject({ tenantEmail: 'new@acme.com', package: { maxUsers: 15 } });
     expect(result.body.data.pagination).toEqual({ page: 2, limit: 1, total: 3, totalPages: 3, hasPrevious: true, hasNext: true });
     repository.list.mockResolvedValueOnce([[], 0]);
@@ -135,6 +146,14 @@ describe('Tenant registrations API', () => {
     expect(empty.body.data.pagination).toEqual({ page: 1, limit: 10, total: 0, totalPages: 0, hasPrevious: false, hasNext: false });
     for (const query of ['page=0', 'limit=101', 'tenantId=bad', 'status=BAD', 'extra=x'])
       await api().get(`/api/v1/tenant-registrations?${query}`).set('x-test-session', '1').expect(400);
+  });
+
+  it('searches tenant email or package across the paginated list', async () => {
+    repository.list.mockResolvedValueOnce([[row()], 2]);
+    const result = await api().get('/api/v1/tenant-registrations?page=2&limit=1&status=PENDING&search=%20pro%20')
+      .set('x-test-session', '1').expect(200);
+    expect(repository.list).toHaveBeenCalledWith(2, 1, undefined, 'PENDING', 'pro');
+    expect(result.body.data.pagination).toMatchObject({ total: 2, totalPages: 2 });
   });
 
   it('returns detail, current tenant email, 404 and UUID validation', async () => {
@@ -177,14 +196,74 @@ describe('Tenant registrations API', () => {
     await api().delete(`/api/v1/tenant-registrations/${otherId}`).set('x-test-session', '1').expect(404);
   });
 
-  it('documents all routes without an activation or public route', () => {
+  it('bulk hard-deletes pending registrations and validates selected IDs', async () => {
+    repository.deletePendingMany.mockResolvedValueOnce({ count: 1 });
+    const result = await api().delete('/api/v1/tenant-registrations/bulk')
+      .set('x-test-session', '1').send({ selectedIds: [id, otherId] }).expect(200);
+    expect(repository.deletePendingMany).toHaveBeenCalledWith([id, otherId]);
+    expect(result.body.data).toEqual({ count: 1 });
+    for (const body of [
+      {}, { selectedIds: [] }, { selectedIds: [id, id] },
+      { selectedIds: ['bad'] }, { selectedIds: [id], extra: true },
+      { selectedIds: Array.from({ length: 101 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`) },
+    ]) await api().delete('/api/v1/tenant-registrations/bulk')
+      .set('x-test-session', '1').send(body).expect(400);
+  });
+
+  it('validates activation dates and returns ADMIN details only on success', async () => {
+    const url = `/api/v1/tenant-registrations/${id}/active`;
+    const dates = { startedAt: '2026-11-18T00:00:00Z', endedAt: '2027-11-18T00:00:00Z' };
+    const result = await api().post(url).set('x-test-session', '1').send(dates).expect(200);
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.body.data).toMatchObject({
+      registration: { status: 'ACTIVE', startedAt: new Date(dates.startedAt).toISOString(), endedAt: new Date(dates.endedAt).toISOString() },
+      admin: { name: 'Acme', email: 'contact@acme.com', tenantId, role: 'ADMIN', initialPassword: '123456789' },
+      permissions: [{ code: 'user.read', groupCode: 'user', displayOrder: 10 }],
+    });
+    expect(JSON.stringify(result.body)).not.toContain('password_hash');
+    expect(repository.activate).toHaveBeenCalledWith(id, new Date(dates.startedAt), new Date(dates.endedAt), expect.stringMatching(/^\$argon2/));
+    for (const invalid of [{ startedAt: dates.startedAt },
+      { startedAt: '2026-11-18T00:00:00', endedAt: dates.endedAt },
+      { startedAt: dates.endedAt, endedAt: dates.startedAt },
+      { ...dates, extra: true }])
+      await api().post(url).set('x-test-session', '1').send(invalid).expect(400);
+    await api().post(url).set('x-test-session', '1').send({}).expect(400);
+    await api().post('/api/v1/tenant-registrations/bad/active').set('x-test-session', '1').send(dates).expect(400);
+  });
+
+  it('distinguishes missing, active and duplicate email without exposing the password', async () => {
+    const url = `/api/v1/tenant-registrations/${id}/active`;
+    const dates = { startedAt: '2026-11-18T00:00:00Z', endedAt: '2027-11-18T00:00:00Z' };
+    for (const [outcome, status] of [['missing', 404], ['active', 409]] as const) {
+      repository.activate.mockResolvedValueOnce({ kind: outcome });
+      const response = await api().post(url).set('x-test-session', '1').send(dates).expect(status);
+      expect(JSON.stringify(response.body)).not.toContain('123456789');
+    }
+    repository.activate.mockRejectedValueOnce(prismaError('P2002'));
+    const response = await api().post(url).set('x-test-session', '1').send(dates).expect(409);
+    expect(JSON.stringify(response.body)).not.toContain('123456789');
+  });
+
+  it('exposes nullable dates on reads without exposing initial password', async () => {
+    const pending = await api().get(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(200);
+    expect(pending.body.data).toMatchObject({ startedAt: null, endedAt: null });
+    repository.list.mockResolvedValueOnce([[row({ status: 'ACTIVE', started_at: new Date('2026-11-18T00:00:00Z'), ended_at: new Date('2027-11-18T00:00:00Z') })], 1]);
+    const active = await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(200);
+    expect(active.body.data.items[0]).toMatchObject({ status: 'ACTIVE', startedAt: '2026-11-18T00:00:00.000Z', endedAt: '2027-11-18T00:00:00.000Z' });
+    expect(JSON.stringify(active.body)).not.toContain('initialPassword');
+  });
+
+  it('documents all routes including activation without a public route', () => {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     const paths = Object.keys(document.paths).filter((path) => path.startsWith('/api/v1/tenant-registrations'));
-    expect(paths).toEqual(['/api/v1/tenant-registrations', '/api/v1/tenant-registrations/{id}']);
+    expect(paths).toEqual(['/api/v1/tenant-registrations', '/api/v1/tenant-registrations/bulk', '/api/v1/tenant-registrations/{id}', '/api/v1/tenant-registrations/{id}/active']);
+    expect(document.paths['/api/v1/tenant-registrations/bulk']?.delete?.requestBody).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations']?.post?.responses?.['201']?.content?.['application/json']?.example)
       .toMatchObject({ data: { tenantEmail: 'contact@acme.com', package: { code: 'PRO', name: 'Pro', description: 'Gói Pro', maxUsers: 15 } } });
     expect(document.paths['/api/v1/tenant-registrations/{id}']?.put?.responses?.['409']).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations/{id}']?.delete?.responses?.['409']).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations/{id}']?.patch).toBeUndefined();
+    expect(document.paths['/api/v1/tenant-registrations/{id}/active']?.post?.requestBody).toBeDefined();
+    expect(document.paths['/api/v1/tenant-registrations/{id}/active']?.post?.responses?.['200']).toBeDefined();
   });
 });

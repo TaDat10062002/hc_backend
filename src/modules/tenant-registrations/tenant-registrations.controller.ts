@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -26,7 +27,9 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { ResponseMessage } from '../../common/response/response-message.decorator.js';
+import { BulkDeleteDto } from '../../common/dto/bulk-delete.dto.js';
 import {
+  ActivateTenantRegistrationDto,
   CreateTenantRegistrationDto,
   ListTenantRegistrationsQueryDto,
   UpdateTenantRegistrationDto,
@@ -39,6 +42,8 @@ const registrationExample = {
   tenantEmail: 'contact@acme.com',
   packageId: '11111111-1111-4111-8111-111111111111',
   status: 'PENDING',
+  startedAt: null,
+  endedAt: null,
   createdAt: '2026-11-18T00:00:00.000Z',
   updatedAt: '2026-11-18T00:00:00.000Z',
   package: {
@@ -86,7 +91,7 @@ export class TenantRegistrationsController {
 
   @Get()
   @ApiOperation({
-    summary: 'List tenant registrations with pagination and filters',
+    summary: 'List tenant registrations with pagination, filters, and search',
   })
   @ApiOkResponse({
     content: response('Tenant registrations retrieved successfully', {
@@ -110,6 +115,28 @@ export class TenantRegistrationsController {
     return this.registrations.list(request.session?.userId, query);
   }
 
+  @Delete('bulk')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Hard-delete selected pending tenant registrations',
+    description:
+      'Missing or non-pending registrations are skipped. Returns the number deleted.',
+  })
+  @ApiBody({ type: BulkDeleteDto })
+  @ApiOkResponse({
+    content: response('Tenant registrations deleted successfully', {
+      count: 2,
+    }),
+  })
+  @ApiBadRequestResponse({ description: 'Invalid selectedIds.' })
+  @ResponseMessage('Tenant registrations deleted successfully')
+  deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
+    return this.registrations.deleteMany(
+      request.session?.userId,
+      dto.selectedIds,
+    );
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get a tenant registration' })
   @ApiOkResponse({
@@ -122,6 +149,58 @@ export class TenantRegistrationsController {
   @ResponseMessage('Tenant registration retrieved successfully')
   findOne(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
     return this.registrations.findOne(request.session?.userId, id);
+  }
+
+  @Post(':id/active')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary:
+      'Activate a pending tenant registration and create its ADMIN account',
+  })
+  @ApiBody({ type: ActivateTenantRegistrationDto })
+  @ApiOkResponse({
+    content: response('Tenant registration activated successfully', {
+      registration: {
+        ...registrationExample,
+        status: 'ACTIVE',
+        startedAt: '2026-11-18T00:00:00.000Z',
+        endedAt: '2027-11-18T00:00:00.000Z',
+      },
+      admin: {
+        id: '44444444-4444-4444-8444-444444444444',
+        name: 'Acme',
+        email: 'contact@acme.com',
+        tenantId: registrationExample.tenantId,
+        role: 'ADMIN',
+        status: 'ACTIVE',
+        createdAt: '2026-11-18T00:00:00.000Z',
+        updatedAt: '2026-11-18T00:00:00.000Z',
+        initialPassword: '123456789',
+      },
+      permissions: [
+        {
+          code: 'user.read',
+          name: 'Xem người dùng',
+          description: 'Xem danh sách người dùng',
+          groupCode: 'user',
+          displayOrder: 10,
+        },
+      ],
+    }),
+  })
+  @ApiBadRequestResponse({ description: 'Invalid ID, timestamps, or body.' })
+  @ApiNotFoundResponse({ description: 'Tenant registration not found.' })
+  @ApiConflictResponse({
+    description: 'Registration already active or admin email already used.',
+  })
+  @ResponseMessage('Tenant registration activated successfully')
+  activate(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ActivateTenantRegistrationDto,
+  ) {
+    return this.registrations.activate(request.session?.userId, id, dto);
   }
 
   @Put(':id')

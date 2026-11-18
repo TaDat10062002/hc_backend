@@ -168,6 +168,33 @@ describe('PackagesRepository', () => {
     expect(transaction).toHaveBeenCalledOnce();
   });
 
+  it('deactivates only after locking the package and finding no registration', async () => {
+    const result = await repository.deactivateUnused('package-1');
+    expect(result.kind).toBe('updated');
+    expect(queryRaw).toHaveBeenCalledOnce();
+    expect(queryRaw.mock.calls[0]?.[0].join('')).toContain('FOR UPDATE');
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { package_id: 'package-1' },
+      select: { id: true },
+    });
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(findFirst.mock.invocationCallOrder[0]);
+    expect(findFirst.mock.invocationCallOrder[0]).toBeLessThan(update.mock.invocationCallOrder[0]);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'package-1' },
+      data: { status: 'INACTIVE', updated_at: expect.any(Date) },
+    }));
+  });
+
+  it('does not deactivate a missing or referenced package', async () => {
+    queryRaw.mockResolvedValueOnce([]);
+    expect((await repository.deactivateUnused('package-1')).kind).toBe('missing');
+    findFirst.mockResolvedValueOnce({ id: 'registration-1', status: 'PENDING' });
+    expect((await repository.deactivateUnused('package-1')).kind).toBe('in_use');
+    findFirst.mockResolvedValueOnce({ id: 'registration-1', status: 'ACTIVE' });
+    expect((await repository.deactivateUnused('package-1')).kind).toBe('in_use');
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('does not update a missing, active or registration-linked package', async () => {
     const data = {
       code: 'PRO',

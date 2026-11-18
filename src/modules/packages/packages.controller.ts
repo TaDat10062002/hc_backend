@@ -207,6 +207,9 @@ export class PackagesController {
     description: 'Only status ACTIVE or INACTIVE is accepted.',
   })
   @ApiNotFoundResponse({ description: 'Package not found.' })
+  @ApiConflictResponse({
+    description: 'Package has a tenant registration and cannot be deactivated.',
+  })
   @ResponseMessage('Package status updated successfully')
   updateStatus(
     @Req() request: Request,

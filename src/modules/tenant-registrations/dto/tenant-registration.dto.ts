@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsUUID, Matches } from 'class-validator';
+import { IsDateString, IsIn, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateTenantRegistrationDto {
@@ -15,6 +15,18 @@ export class UpdateTenantRegistrationDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
   packageId: string;
+}
+
+export class ActivateTenantRegistrationDto {
+  @ApiProperty({ example: '2026-11-18T00:00:00.000Z', format: 'date-time' })
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+  startedAt: string;
+
+  @ApiProperty({ example: '2027-11-18T00:00:00.000Z', format: 'date-time' })
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+  endedAt: string;
 }
 
 export class ListTenantRegistrationsQueryDto {
@@ -37,4 +49,12 @@ export class ListTenantRegistrationsQueryDto {
   @IsOptional()
   @IsIn(['PENDING', 'ACTIVE'])
   status?: 'PENDING' | 'ACTIVE';
+
+  @ApiPropertyOptional({
+    example: 'pro',
+    description: 'Search tenant email or package code/name, case-insensitively.',
+  })
+  @IsOptional()
+  @IsString()
+  search?: string;
 }

@@ -56,6 +56,7 @@ describe('Packages API', () => {
     list: vi.fn(),
     findById: vi.fn(),
     updateStatus: vi.fn(),
+    deactivateUnused: vi.fn(),
     updateInactive: vi.fn(),
     deleteInactive: vi.fn(),
     deleteInactiveMany: vi.fn(),
@@ -123,6 +124,10 @@ describe('Packages API', () => {
     repository.list.mockResolvedValue([[row()], 1]);
     repository.findById.mockResolvedValue(row());
     repository.updateStatus.mockResolvedValue(row({ status: 'INACTIVE' }));
+    repository.deactivateUnused.mockResolvedValue({
+      kind: 'updated',
+      item: row({ status: 'INACTIVE' }),
+    });
     repository.updateInactive.mockResolvedValue({
       kind: 'updated',
       package: row({ status: 'INACTIVE' }),
@@ -397,7 +402,7 @@ describe('Packages API', () => {
       .set('x-test-session', '1')
       .send({ status: 'INACTIVE' })
       .expect(200);
-    expect(repository.updateStatus).toHaveBeenCalledWith(id, 'INACTIVE');
+    expect(repository.deactivateUnused).toHaveBeenCalledWith(id);
     expect(response.body.data.status).toBe('INACTIVE');
     repository.updateStatus.mockResolvedValue(row({ status: 'ACTIVE' }));
     const active = await authed()
@@ -433,6 +438,18 @@ describe('Packages API', () => {
       .set('x-test-session', '1')
       .send({ status: 'ACTIVE' })
       .expect(404);
+  });
+
+  it('rejects deactivation when a tenant registration uses the package', async () => {
+    repository.deactivateUnused.mockResolvedValueOnce({ kind: 'in_use' });
+    const response = await authed()
+      .patch(`/api/v1/packages/${id}/status`)
+      .set('x-test-session', '1')
+      .send({ status: 'INACTIVE' })
+      .expect(409);
+    expect(response.body.message).toBe('Package is used by a tenant registration.');
+    expect(repository.updateStatus).not.toHaveBeenCalled();
+    expect(redis.client.incr).not.toHaveBeenCalled();
   });
 
   it('replaces all fields and permissions on an inactive unused package', async () => {
