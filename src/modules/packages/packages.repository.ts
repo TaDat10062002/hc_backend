@@ -99,7 +99,7 @@ export class PackagesRepository {
     },
   ) {
     return this.prisma.$transaction(async (tx) => {
-      // FOR UPDATE conflicts with status updates and tenant FK checks.
+      // FOR UPDATE conflicts with status updates and registration FK checks.
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "packages" WHERE "id" = ${id}::uuid FOR UPDATE
       `;
@@ -110,11 +110,11 @@ export class PackagesRepository {
         select: { status: true },
       });
       if (!current) return { kind: 'missing' } as const;
-      const tenant = await tx.tenants.findFirst({
+      const registration = await tx.tenant_registrations.findFirst({
         where: { package_id: id },
         select: { id: true },
       });
-      if (current.status !== 'INACTIVE' || tenant)
+      if (current.status !== 'INACTIVE' || registration)
         return { kind: 'conflict' } as const;
 
       const updated = await tx.packages.update({
@@ -140,13 +140,13 @@ export class PackagesRepository {
 
   deleteInactive(id: string) {
     return this.prisma.packages.deleteMany({
-      where: { id, status: 'INACTIVE', tenants: { none: {} } },
+      where: { id, status: 'INACTIVE', tenant_registrations: { none: {} } },
     });
   }
 
   deleteInactiveMany(ids: string[]) {
     return this.prisma.packages.deleteMany({
-      where: { id: { in: ids }, status: 'INACTIVE', tenants: { none: {} } },
+      where: { id: { in: ids }, status: 'INACTIVE', tenant_registrations: { none: {} } },
     });
   }
 }

@@ -13,7 +13,7 @@ describe('PackagesRepository', () => {
   const transaction = vi.fn();
   const prisma = {
     packages: { findMany, count, create, deleteMany, update, findUnique },
-    tenants: { findFirst },
+    tenant_registrations: { findFirst },
     $queryRaw: queryRaw,
     $transaction: transaction,
   } as unknown as PrismaService;
@@ -41,7 +41,7 @@ describe('PackagesRepository', () => {
       typeof operation === 'function'
         ? operation({
             packages: { create, findUnique, update },
-            tenants: { findFirst },
+            tenant_registrations: { findFirst },
             $queryRaw: queryRaw,
           })
         : Promise.all(operation),
@@ -110,12 +110,12 @@ describe('PackagesRepository', () => {
       where: {
         id: 'package-1',
         status: 'INACTIVE',
-        tenants: { none: {} },
+        tenant_registrations: { none: {} },
       },
     });
   });
 
-  it('bulk deletes selected inactive packages without tenant references in one query', async () => {
+  it('bulk deletes selected inactive packages without registration references in one query', async () => {
     deleteMany.mockResolvedValue({ count: 1 });
     await expect(
       repository.deleteInactiveMany(['package-1', 'package-2']),
@@ -124,12 +124,12 @@ describe('PackagesRepository', () => {
       where: {
         id: { in: ['package-1', 'package-2'] },
         status: 'INACTIVE',
-        tenants: { none: {} },
+        tenant_registrations: { none: {} },
       },
     });
   });
 
-  it('locks the package before checking status and tenant references, then replaces all permission links', async () => {
+  it('locks the package before checking status and registration references, then replaces all permission links', async () => {
     const data = {
       code: 'ULTRA',
       name: 'Ultra',
@@ -143,6 +143,9 @@ describe('PackagesRepository', () => {
     expect(queryRaw.mock.calls[0]?.[0].join('')).toContain('FOR UPDATE');
     expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       findUnique.mock.invocationCallOrder[0],
+    );
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      findFirst.mock.invocationCallOrder[0],
     );
     expect(findFirst).toHaveBeenCalledWith({
       where: { package_id: 'package-1' },
@@ -165,7 +168,7 @@ describe('PackagesRepository', () => {
     expect(transaction).toHaveBeenCalledOnce();
   });
 
-  it('does not update a missing, active or tenant-linked package', async () => {
+  it('does not update a missing, active or registration-linked package', async () => {
     const data = {
       code: 'PRO',
       name: 'Pro',
@@ -180,7 +183,11 @@ describe('PackagesRepository', () => {
     expect((await repository.updateInactive('package-1', data)).kind).toBe(
       'conflict',
     );
-    findFirst.mockResolvedValueOnce({ id: 'tenant-1' });
+    findFirst.mockResolvedValueOnce({ id: 'registration-1', status: 'PENDING' });
+    expect((await repository.updateInactive('package-1', data)).kind).toBe(
+      'conflict',
+    );
+    findFirst.mockResolvedValueOnce({ id: 'registration-1', status: 'ACTIVE' });
     expect((await repository.updateInactive('package-1', data)).kind).toBe(
       'conflict',
     );

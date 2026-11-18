@@ -543,11 +543,12 @@ describe('Packages API', () => {
       .send(validCreate)
       .expect(404);
     repository.updateInactive.mockResolvedValueOnce({ kind: 'conflict' });
-    await authed()
+    const conflict = await authed()
       .put(`/api/v1/packages/${id}`)
       .set('x-test-session', '1')
       .send(validCreate)
       .expect(409);
+    expect(conflict.body.message).toBe('Only inactive packages without registrations can be updated.');
     repository.updateInactive.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('duplicate', {
         code: 'P2002',
@@ -579,10 +580,11 @@ describe('Packages API', () => {
       .expect(200);
     expect(response.body.data).toEqual({ id });
     repository.deleteInactive.mockResolvedValue({ count: 0 });
-    await authed()
+    const blocked = await authed()
       .delete(`/api/v1/packages/${id}`)
       .set('x-test-session', '1')
       .expect(409);
+    expect(blocked.body.message).toBe('Only inactive packages without registrations can be deleted.');
     repository.findById.mockResolvedValue(null);
     await authed()
       .delete(`/api/v1/packages/${id}`)
@@ -679,6 +681,8 @@ describe('Packages API', () => {
       },
     });
     expect(document.paths['/api/v1/packages/{id}']?.patch).toBeUndefined();
+    expect(document.paths['/api/v1/packages/{id}']?.put?.description).toContain('tenant registrations');
+    expect(document.paths['/api/v1/packages/{id}']?.delete?.summary).toContain('registration references');
     expect(
       document.paths['/api/v1/packages/bulk']?.delete?.requestBody,
     ).toBeDefined();

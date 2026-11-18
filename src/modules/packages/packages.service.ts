@@ -180,7 +180,7 @@ export class PackagesService {
         throw new NotFoundException('Package not found.');
       if (result.kind === 'conflict')
         throw new ConflictException(
-          'Only inactive packages without tenants can be updated.',
+          'Only inactive packages without registrations can be updated.',
         );
       await this.invalidateCache();
       return this.detail(result.package);
@@ -207,13 +207,13 @@ export class PackagesService {
       }
     } catch (error) {
       if (this.isPrismaError(error, 'P2003'))
-        throw new ConflictException('Package is used by a tenant.');
+        throw new ConflictException('Package has a tenant registration.');
       throw error;
     }
     if (!(await this.repository.findById(id)))
       throw new NotFoundException('Package not found.');
     throw new ConflictException(
-      'Only inactive packages without tenants can be deleted.',
+      'Only inactive packages without registrations can be deleted.',
     );
   }
 
@@ -225,7 +225,7 @@ export class PackagesService {
       return result;
     } catch (error) {
       if (this.isPrismaError(error, 'P2003'))
-        throw new ConflictException('Package is used by a tenant.');
+        throw new ConflictException('Package has a tenant registration.');
       throw error;
     }
   }

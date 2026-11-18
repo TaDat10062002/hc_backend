@@ -42,7 +42,6 @@ const tenantExample = {
   email: 'contact@acme.com',
   slug: 'acme',
   status: 'ACTIVE',
-  packageId: '11111111-1111-4111-8111-111111111111',
   createdAt: '2026-11-16T00:00:00.000Z',
   updatedAt: '2026-11-16T00:00:00.000Z',
 };
@@ -72,7 +71,6 @@ export class TenantsController {
           name: 'Acme',
           email: 'contact@acme.com',
           slug: 'acme',
-          packageId: tenantExample.packageId,
         },
       },
     },
@@ -81,7 +79,7 @@ export class TenantsController {
     description: 'New ACTIVE tenant.',
     content: response('Tenant created successfully', tenantExample),
   })
-  @ApiBadRequestResponse({ description: 'Invalid body or package ID.' })
+  @ApiBadRequestResponse({ description: 'Invalid body.' })
   @ApiConflictResponse({
     description:
       'Email or slug already belongs to a tenant, including a deleted one.',
@@ -130,7 +128,7 @@ export class TenantsController {
 
   @Put(':id')
   @ApiOperation({
-    summary: 'Replace name, email, slug and package of a non-deleted tenant',
+    summary: 'Replace name, email and slug of a non-deleted tenant',
   })
   @ApiBody({
     type: UpdateTenantDto,
@@ -140,19 +138,15 @@ export class TenantsController {
           name: 'Acme',
           email: 'contact@acme.com',
           slug: 'acme',
-          packageId: null,
         },
       },
     },
   })
   @ApiOkResponse({
     description: 'Updated tenant; status is unchanged.',
-    content: response('Tenant updated successfully', {
-      ...tenantExample,
-      packageId: null,
-    }),
+    content: response('Tenant updated successfully', tenantExample),
   })
-  @ApiBadRequestResponse({ description: 'Invalid body or package ID.' })
+  @ApiBadRequestResponse({ description: 'Invalid body.' })
   @ApiNotFoundResponse({ description: 'Tenant not found.' })
   @ApiConflictResponse({
     description: 'Tenant is deleted or email or slug is already used.',
@@ -209,9 +203,7 @@ export class TenantsController {
 
   @Delete(':id')
   @HttpCode(200)
-  @ApiOperation({
-    summary: 'Soft-delete a tenant without removing its users or package link',
-  })
+  @ApiOperation({ summary: 'Soft-delete a tenant without removing its users or registration' })
   @ApiOkResponse({
     description: 'Tenant is DELETED.',
     content: response('Tenant deleted successfully', {

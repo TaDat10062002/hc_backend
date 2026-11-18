@@ -56,7 +56,6 @@ export class TenantsService {
     email: string;
     slug: string;
     status: string;
-    package_id: string | null;
     created_at: Date;
     updated_at: Date;
   }) {
@@ -66,7 +65,6 @@ export class TenantsService {
       email: row.email,
       slug: row.slug,
       status: row.status,
-      packageId: row.package_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -88,8 +86,6 @@ export class TenantsService {
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
         throw new ConflictException('Tenant email or slug already exists.');
-      if (this.isPrismaError(error, 'P2003'))
-        throw new BadRequestException('Package not found.');
       throw error;
     }
   }
@@ -172,8 +168,6 @@ export class TenantsService {
       }
       if (this.isPrismaError(error, 'P2002'))
         throw new ConflictException('Tenant email or slug already exists.');
-      if (this.isPrismaError(error, 'P2003'))
-        throw new BadRequestException('Package not found.');
       throw error;
     }
   }

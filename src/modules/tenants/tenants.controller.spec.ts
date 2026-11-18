@@ -14,9 +14,8 @@ import { TenantsService } from './tenants.service.js';
 
 const id = '22222222-2222-4222-8222-222222222222';
 const missingId = '33333333-3333-4333-8333-333333333333';
-const packageId = '11111111-1111-4111-8111-111111111111';
 const row = (overrides: Record<string, unknown> = {}) => ({
-  id, name: 'Acme', email: 'contact@acme.com', slug: 'acme', status: 'ACTIVE', package_id: packageId,
+  id, name: 'Acme', email: 'contact@acme.com', slug: 'acme', status: 'ACTIVE',
   created_at: new Date('2026-11-16T00:00:00Z'), updated_at: new Date('2026-11-16T00:00:00Z'), ...overrides,
 });
 const prismaError = (code: string) => new Prisma.PrismaClientKnownRequestError(code, { code, clientVersion: '7.10.1' });
@@ -72,7 +71,7 @@ describe('Tenants API', () => {
     repository.create.mockResolvedValue(row());
     repository.findById.mockResolvedValue(row());
     repository.list.mockResolvedValue([[row()], 1]);
-    repository.update.mockResolvedValue(row({ status: 'INACTIVE', package_id: null }));
+    repository.update.mockResolvedValue(row({ status: 'INACTIVE' }));
     repository.setStatus.mockResolvedValue(row({ status: 'INACTIVE', updated_at: new Date('2026-11-16T01:00:00Z') }));
     repository.markDeletedMany.mockResolvedValue({ count: 1 });
   });
@@ -145,24 +144,29 @@ describe('Tenants API', () => {
     expect(paths['/api/v1/tenants/{id}']?.delete?.responses?.['409']).toBeDefined();
     expect(paths['/api/v1/tenants/{id}/restore']?.post?.responses?.['200']).toBeDefined();
     expect(paths['/api/v1/tenants/bulk']?.delete?.requestBody).toBeDefined();
+    expect(document.components?.schemas?.CreateTenantDto?.properties).not.toHaveProperty('packageId');
+    expect(document.components?.schemas?.UpdateTenantDto?.properties).not.toHaveProperty('packageId');
+    expect(paths['/api/v1/tenants']?.post?.responses?.['201']?.content?.['application/json']?.example?.data).not.toHaveProperty('packageId');
   });
 
-  it('creates normalized tenant, rejects invalid bodies, duplicate slugs and missing package', async () => {
-    const result = await api().post('/api/v1/tenants').send({ name: ' Acme ', email: ' Contact@Acme.com ', slug: ' ACME ', packageId }).expect(201);
-    expect(repository.create).toHaveBeenCalledWith({ name: 'Acme', email: 'contact@acme.com', slug: 'acme', packageId });
-    expect(result.body.data).toMatchObject({ id, email: 'contact@acme.com', status: 'ACTIVE', packageId });
+  it('creates normalized tenant and rejects packageId and invalid bodies', async () => {
+    const result = await api().post('/api/v1/tenants').send({ name: ' Acme ', email: ' Contact@Acme.com ', slug: ' ACME ' }).expect(201);
+    expect(repository.create).toHaveBeenCalledWith({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' });
+    expect(result.body.data).toMatchObject({ id, email: 'contact@acme.com', status: 'ACTIVE' });
+    expect(result.body.data).not.toHaveProperty('packageId');
+    expect((await api().get('/api/v1/tenants').expect(200)).body.data.items[0]).not.toHaveProperty('packageId');
+    expect((await api().get(`/api/v1/tenants/${id}`).expect(200)).body.data).not.toHaveProperty('packageId');
     for (const body of [
       { name: ' ', email: 'contact@acme.com', slug: 'ok' },
       { name: 'Acme', email: 'bad', slug: 'ok' },
       { name: 'Acme', slug: 'ok' },
       { name: 'Acme', email: 'contact@acme.com', slug: 'bad_slug' },
       { name: 'Acme', email: 'contact@acme.com', slug: 'ok', status: 'ACTIVE' },
+      { name: 'Acme', email: 'contact@acme.com', slug: 'ok', packageId: id },
     ])
       await api().post('/api/v1/tenants').send(body).expect(400);
     repository.create.mockRejectedValueOnce(prismaError('P2002'));
     await api().post('/api/v1/tenants').send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }).expect(409);
-    repository.create.mockRejectedValueOnce(prismaError('P2003'));
-    await api().post('/api/v1/tenants').send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme', packageId }).expect(400);
   });
 
   it('lists with combined filters, pagination and validation', async () => {
@@ -187,19 +191,19 @@ describe('Tenants API', () => {
   it('replaces content without changing status and maps write conflicts', async () => {
     const result = await api().put(`/api/v1/tenants/${id}`).send({ name: ' Acme ', email: ' Contact@Acme.com ', slug: ' ACME ' }).expect(200);
     expect(repository.update).toHaveBeenCalledWith(id, { name: 'Acme', email: 'contact@acme.com', slug: 'acme' });
-    expect(result.body.data).toMatchObject({ status: 'INACTIVE', packageId: null });
+    expect(result.body.data).toMatchObject({ status: 'INACTIVE' });
+    expect(result.body.data).not.toHaveProperty('packageId');
     for (const body of [
       { name: ' ', email: 'contact@acme.com', slug: 'acme' },
       { name: 'Acme', email: 'bad', slug: 'acme' },
       { name: 'Acme', slug: 'acme' },
       { name: 'Acme', email: 'contact@acme.com', slug: 'bad_slug' },
       { name: 'Acme', email: 'contact@acme.com', slug: 'acme', status: 'ACTIVE' },
+      { name: 'Acme', email: 'contact@acme.com', slug: 'acme', packageId: id },
     ])
       await api().put(`/api/v1/tenants/${id}`).send(body).expect(400);
     repository.update.mockRejectedValueOnce(prismaError('P2002'));
     await api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }).expect(409);
-    repository.update.mockRejectedValueOnce(prismaError('P2003'));
-    await api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme', packageId }).expect(400);
     repository.update.mockRejectedValueOnce(prismaError('P2025'));
     repository.findById.mockResolvedValueOnce(row({ status: 'DELETED' }));
     await api().put(`/api/v1/tenants/${id}`).send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }).expect(409);

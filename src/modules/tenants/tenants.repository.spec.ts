@@ -45,10 +45,10 @@ describe('TenantsRepository', () => {
   });
 
   it('puts state predicates inside every write and preserves relationships', async () => {
-    await repository.update(id, { name: 'New', email: 'new@example.com', slug: 'new', packageId: null });
+    await repository.update(id, { name: 'New', email: 'new@example.com', slug: 'new' });
     expect(update).toHaveBeenCalledWith({
       where: { id, status: { not: 'DELETED' } },
-      data: { name: 'New', email: 'new@example.com', slug: 'new', package_id: null, updated_at: expect.any(Date) },
+      data: { name: 'New', email: 'new@example.com', slug: 'new', updated_at: expect.any(Date) },
     });
     await repository.setStatus(id, { not: 'DELETED' }, 'INACTIVE');
     await repository.setStatus(id, { not: 'DELETED' }, 'DELETED');
@@ -59,13 +59,14 @@ describe('TenantsRepository', () => {
     for (const [arg] of update.mock.calls.slice(1)) {
       expect(arg.data).toEqual({ status: expect.any(String), updated_at: expect.any(Date) });
       expect(arg.data).not.toHaveProperty('package_id');
+      expect(arg.data).not.toHaveProperty('tenant_registrations');
       expect(arg.data).not.toHaveProperty('users');
     }
   });
 
   it('rejects competing writes after delete wins, then restores without losing relations', async () => {
     let status = 'ACTIVE';
-    const stored = { name: 'Old', slug: 'old', package_id: 'package-1', users: ['user-1'] };
+    const stored = { name: 'Old', slug: 'old', tenant_registrations: { package_id: 'package-1' }, users: ['user-1'] };
     update.mockImplementation(async ({ where, data }: { where: { status: string | { not: string } }; data: { status?: string } }) => {
       const condition = where.status;
       const allowed = typeof condition === 'string' ? status === condition : status !== condition.not;
@@ -80,11 +81,11 @@ describe('TenantsRepository', () => {
     ]);
     expect(competing.map((result) => result.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
     expect(status).toBe('DELETED');
-    expect(stored).toEqual({ name: 'Old', slug: 'old', package_id: 'package-1', users: ['user-1'] });
+    expect(stored).toEqual({ name: 'Old', slug: 'old', tenant_registrations: { package_id: 'package-1' }, users: ['user-1'] });
     await expect(repository.setStatus(id, { not: 'DELETED' }, 'DELETED')).rejects.toThrow('P2025');
     const restored = await repository.setStatus(id, 'DELETED', 'INACTIVE');
     expect(status).toBe('INACTIVE');
-    expect(restored).toMatchObject({ package_id: 'package-1', users: ['user-1'] });
+    expect(restored).toMatchObject({ tenant_registrations: { package_id: 'package-1' }, users: ['user-1'] });
     await expect(repository.setStatus(id, 'DELETED', 'INACTIVE')).rejects.toThrow('P2025');
   });
 });

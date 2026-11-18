@@ -142,9 +142,9 @@ export class PackagesController {
 
   @Put(':id')
   @ApiOperation({
-    summary: 'Replace an inactive package that no tenant uses',
+    summary: 'Replace an inactive package without registrations',
     description:
-      'SUPERADMIN replaces all package fields and permission codes. The package must currently be INACTIVE and unreferenced by every tenant. Status stays INACTIVE; use PATCH /packages/:id/status to change it.',
+      'SUPERADMIN replaces all package fields and permission codes. The package must currently be INACTIVE and unreferenced by tenant registrations. Status stays INACTIVE; use PATCH /packages/:id/status to change it.',
   })
   @ApiBody({
     type: UpdatePackageDto,
@@ -189,7 +189,7 @@ export class PackagesController {
   @ApiNotFoundResponse({ description: 'Package not found.' })
   @ApiConflictResponse({
     description:
-      'Package is active, referenced by a tenant, or code is already used.',
+      'Package is active, referenced by a registration, or code is already used.',
   })
   @ResponseMessage('Package updated successfully')
   update(
@@ -219,9 +219,9 @@ export class PackagesController {
   @Delete('bulk')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Delete selected inactive packages without tenant references',
+    summary: 'Delete selected inactive packages without registrations',
     description:
-      'IDs that are missing, active, or referenced by tenants are skipped. The response count is the number deleted.',
+      'IDs that are missing, active, or referenced by registrations are skipped. The response count is the number deleted.',
   })
   @ApiOkResponse({
     description: 'Number of packages deleted.',
@@ -234,7 +234,7 @@ export class PackagesController {
     },
   })
   @ApiBadRequestResponse({ description: 'Invalid selectedIds.' })
-  @ApiConflictResponse({ description: 'A package gained a tenant reference.' })
+  @ApiConflictResponse({ description: 'A package gained a registration reference.' })
   @ResponseMessage('Packages deleted successfully')
   deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
     return this.packages.deleteMany(request.session?.userId, dto.selectedIds);
@@ -243,14 +243,14 @@ export class PackagesController {
   @Delete(':id')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Delete an inactive package without tenant references',
+    summary: 'Delete an inactive package without registration references',
   })
   @ApiOkResponse({
     description:
       'Package deleted; its links are removed, catalog permissions remain.',
   })
   @ApiConflictResponse({
-    description: 'Package is active or referenced by a tenant.',
+    description: 'Package is active or referenced by a registration.',
   })
   @ApiNotFoundResponse({ description: 'Package not found.' })
   @ResponseMessage('Package deleted successfully')

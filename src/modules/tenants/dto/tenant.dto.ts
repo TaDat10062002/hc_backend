@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
+import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateTenantDto {
@@ -21,10 +21,6 @@ export class CreateTenantDto {
   @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   slug: string;
 
-  @ApiPropertyOptional({ format: 'uuid', nullable: true, example: '11111111-1111-4111-8111-111111111111' })
-  @IsOptional()
-  @IsUUID()
-  packageId?: string | null;
 }
 
 export class UpdateTenantDto extends CreateTenantDto {}

@@ -10,14 +10,12 @@ export class TenantsRepository {
     name: string;
     email: string;
     slug: string;
-    packageId?: string | null;
   }) {
     return this.prisma.tenants.create({
       data: {
         name: data.name,
         email: data.email,
         slug: data.slug,
-        package_id: data.packageId ?? null,
       },
     });
   }
@@ -55,7 +53,6 @@ export class TenantsRepository {
       name: string;
       email: string;
       slug: string;
-      packageId?: string | null;
     },
   ) {
     return this.prisma.tenants.update({
@@ -64,7 +61,6 @@ export class TenantsRepository {
         name: data.name,
         email: data.email,
         slug: data.slug,
-        package_id: data.packageId ?? null,
         updated_at: new Date(),
       },
     });
