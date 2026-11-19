@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   Prisma,
   type tenant_registration_status,
@@ -21,6 +25,96 @@ const detailInclude = {
 @Injectable()
 export class TenantRegistrationsRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  reactivate(id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const row = await tx.tenant_registrations.findUnique({ where: { id }, include: detailInclude });
+      if (!row) throw new NotFoundException('Tenant registration not found.');
+      if (row.status !== 'CANCELLED') throw new ConflictException('Only cancelled registrations can be reactivated.');
+      return tx.tenant_registrations.update({
+        where: { id },
+        data: { status: row.started_at ? 'ACTIVE' : 'PENDING', cancelled_at: null },
+        include: detailInclude,
+      });
+    });
+  }
+
+  cancel(id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const row = await tx.tenant_registrations.findUnique({
+        where: { id },
+        include: detailInclude,
+      });
+      if (!row) throw new NotFoundException('Tenant registration not found.');
+      if (row.status === 'CANCELLED') return row;
+      return tx.tenant_registrations.update({
+        where: { id },
+        data: { status: 'CANCELLED', cancelled_at: new Date() },
+        include: detailInclude,
+      });
+    });
+  }
+
+  changePackage(id: string, code: 'HC_FREE' | 'HC_PRO') {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const row = await tx.tenant_registrations.findUnique({
+        where: { id },
+        include: detailInclude,
+      });
+      if (!row) throw new NotFoundException('Tenant registration not found.');
+
+      if (
+        row.status !== 'ACTIVE' ||
+        row.packages.code !== (code === 'HC_FREE' ? 'HC_PRO' : 'HC_FREE')
+      )
+        throw new ConflictException(
+          'Invalid source package or registration status.',
+        );
+
+      const target = await tx.packages.findUnique({
+        where: { code },
+        include: {
+          package_permissions: { include: { system_permissions: true } },
+        },
+      });
+      if (!target) throw new NotFoundException(`Package ${code} not found.`);
+      if (code === 'HC_FREE') {
+        const count = await tx.users.count({
+          where: {
+            tenant_id: row.tenant_id,
+            status: { in: ['ACTIVE', 'INACTIVE'] },
+          },
+        });
+        if (count > target.max_users)
+          throw new ConflictException(
+            `Tenant có ${count} user, vượt giới hạn ${target.max_users} của gói HC_FREE. Hãy xóa bớt user trước khi hạ gói.`,
+          );
+      }
+      await tx.tenant_permissions.deleteMany({
+        where: { tenant_id: row.tenant_id },
+      });
+      const permissions = target.package_permissions.map(
+        ({ system_permissions: p }) => ({
+          tenant_id: row.tenant_id,
+          permission_code: p.code,
+          name: p.name,
+          description: p.description,
+          group_code: p.group_code,
+          display_order: p.display_order,
+        }),
+      );
+      if (permissions.length)
+        await tx.tenant_permissions.createMany({ data: permissions });
+      return tx.tenant_registrations.update({
+        where: { id },
+        data: { package_id: target.id, updated_at: new Date() },
+        include: detailInclude,
+      });
+    });
+  }
 
   create(tenantId: string, packageId: string) {
     return this.prisma.tenant_registrations.create({
@@ -100,12 +194,7 @@ export class TenantRegistrationsRepository {
     });
   }
 
-  activate(
-    id: string,
-    startedAt: Date,
-    endedAt: Date,
-    passwordHash: string,
-  ) {
+  activate(id: string, startedAt: Date, endedAt: Date, passwordHash: string) {
     return this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE
@@ -187,5 +276,4 @@ export class TenantRegistrationsRepository {
       } as const;
     });
   }
-
 }

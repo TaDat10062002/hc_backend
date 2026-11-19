@@ -1,4 +1,11 @@
-import { IsDateString, IsIn, IsOptional, IsString, IsUUID, Matches } from 'class-validator';
+import {
+  IsDateString,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateTenantRegistrationDto {
@@ -45,14 +52,15 @@ export class ListTenantRegistrationsQueryDto {
   @IsUUID()
   tenantId?: string;
 
-  @ApiPropertyOptional({ enum: ['PENDING', 'ACTIVE'] })
+  @ApiPropertyOptional({ enum: ['PENDING', 'ACTIVE', 'CANCELLED'] })
   @IsOptional()
-  @IsIn(['PENDING', 'ACTIVE'])
-  status?: 'PENDING' | 'ACTIVE';
+  @IsIn(['PENDING', 'ACTIVE', 'CANCELLED'])
+  status?: 'PENDING' | 'ACTIVE' | 'CANCELLED';
 
   @ApiPropertyOptional({
     example: 'pro',
-    description: 'Search tenant email or package code/name, case-insensitively.',
+    description:
+      'Search tenant email or package code/name, case-insensitively.',
   })
   @IsOptional()
   @IsString()

@@ -24,6 +24,168 @@ describe('TenantRegistrationsRepository', () => {
     transaction.mockImplementation(async (queries: unknown) => queries);
   });
 
+  it('restores the state before cancellation and clears the cancellation time', async () => {
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: {
+        findUnique: vi.fn(),
+        update: vi.fn().mockImplementation(async ({ data }) => ({ id, ...data })),
+      },
+    };
+    transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
+    for (const [started_at, status] of [[null, 'PENDING'], [new Date('2026-01-01'), 'ACTIVE']] as const) {
+      tx.tenant_registrations.findUnique.mockResolvedValueOnce({ id, status: 'CANCELLED', started_at });
+      await expect(repository.reactivate(id)).resolves.toMatchObject({ status, cancelled_at: null });
+    }
+    tx.tenant_registrations.findUnique.mockResolvedValueOnce({ id, status: 'ACTIVE' });
+    await expect(repository.reactivate(id)).rejects.toThrow('Only cancelled');
+    tx.tenant_registrations.findUnique.mockResolvedValueOnce(null);
+    await expect(repository.reactivate(id)).rejects.toThrow('not found');
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels once, preserving other fields and the first cancellation time', async () => {
+    let row = { id, status: 'ACTIVE', package_id: packageId, cancelled_at: null as Date | null };
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: {
+        findUnique: vi.fn().mockImplementation(async () => row),
+        update: vi.fn().mockImplementation(async ({ data }) => { row = { ...row, ...data }; return row; }),
+      },
+    };
+    transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
+    const first = await repository.cancel(id);
+    const second = await repository.cancel(id);
+    expect(first).toMatchObject({ status: 'CANCELLED', package_id: packageId, cancelled_at: expect.any(Date) });
+    expect(second.cancelled_at).toEqual(first.cancelled_at);
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(1);
+    expect(tx.tenant_registrations.update.mock.calls[0][0].data).toEqual({ status: 'CANCELLED', cancelled_at: expect.any(Date) });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks downgrade limits before replacing package permissions', async () => {
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: {
+        findUnique: vi.fn().mockResolvedValue({ id, status: 'ACTIVE', tenant_id: tenantId, packages: { code: 'HC_PRO' } }),
+        update: vi.fn().mockResolvedValue({ id, package_id: packageId }),
+      },
+      packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, max_users: 2, package_permissions: [] }) },
+      users: { count: vi.fn() },
+      tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
+    for (const total of [1, 2]) {
+      tx.users.count.mockResolvedValueOnce(total);
+      await repository.changePackage(id, 'HC_FREE');
+    }
+    expect(tx.users.count).toHaveBeenCalledWith({ where: { tenant_id: tenantId, status: { in: ['ACTIVE', 'INACTIVE'] } } });
+    expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(2);
+    expect(tx.tenant_permissions.createMany).not.toHaveBeenCalled();
+    tx.users.count.mockResolvedValueOnce(3);
+    await expect(repository.changePackage(id, 'HC_FREE')).rejects.toThrow('xóa bớt user');
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(2);
+    expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('upgrades by replacing permissions and refuses missing or invalid registrations', async () => {
+    const permission = { code: 'read', name: 'Read', description: 'Read', group_code: 'user', display_order: 1 };
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: {
+        findUnique: vi.fn().mockResolvedValue({ id, status: 'ACTIVE', tenant_id: tenantId, packages: { code: 'HC_FREE' } }),
+        update: vi.fn().mockResolvedValue({ id, package_id: packageId }),
+      },
+      packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, package_permissions: [{ system_permissions: permission }] }) },
+      tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
+    await repository.changePackage(id, 'HC_PRO');
+    expect(tx.tenant_permissions.createMany).toHaveBeenCalledWith({ data: [{ tenant_id: tenantId, permission_code: 'read', name: 'Read', description: 'Read', group_code: 'user', display_order: 1 }] });
+    expect(tx.tenant_registrations.update).toHaveBeenCalledWith(expect.objectContaining({ data: { package_id: packageId, updated_at: expect.any(Date) } }));
+    tx.tenant_registrations.findUnique.mockResolvedValueOnce(null);
+    await expect(repository.changePackage(id, 'HC_PRO')).rejects.toThrow('not found');
+    tx.tenant_registrations.findUnique.mockResolvedValueOnce({ id, status: 'PENDING', tenant_id: tenantId, packages: { code: 'HC_FREE' } });
+    await expect(repository.changePackage(id, 'HC_PRO')).rejects.toThrow('Invalid source');
+    tx.packages.findUnique.mockResolvedValueOnce(null);
+    await expect(repository.changePackage(id, 'HC_PRO')).rejects.toThrow('not found');
+    tx.tenant_permissions.createMany.mockRejectedValueOnce(new Error('write failed'));
+    await expect(repository.changePackage(id, 'HC_PRO')).rejects.toThrow('write failed');
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a package change after cancellation has acquired the registration lock', async () => {
+    let status = 'ACTIVE';
+    let done = Promise.resolve();
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: {
+        findUnique: vi.fn().mockImplementation(async () => ({ id, status, tenant_id: tenantId, packages: { code: 'HC_FREE' } })),
+        update: vi.fn().mockImplementation(async ({ data }) => { status = data.status; return { id, ...data }; }),
+      },
+      packages: { findUnique: vi.fn() },
+    };
+    transaction.mockImplementation(async (callback: unknown) => {
+      const previous = done;
+      let release!: () => void;
+      done = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
+      try { return await (callback as (value: typeof tx) => Promise<unknown>)(tx); } finally { release(); }
+    });
+    const results = await Promise.allSettled([repository.cancel(id), repository.changePackage(id, 'HC_PRO')]);
+    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect(tx.packages.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('serializes simultaneous upgrades so the second observes the new package', async () => {
+    let code = 'HC_FREE';
+    let queue = Promise.resolve();
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: {
+        findUnique: vi.fn().mockImplementation(async () => ({ id, tenant_id: tenantId, status: 'ACTIVE', packages: { code } })),
+        update: vi.fn().mockImplementation(async () => { code = 'HC_PRO'; return { id }; }),
+      },
+      packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, package_permissions: [] }) },
+      tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    transaction.mockImplementation(async (callback: unknown) => {
+      const previous = queue;
+      let release!: () => void;
+      queue = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
+      try { return await (callback as (value: typeof tx) => Promise<unknown>)(tx); } finally { release(); }
+    });
+    const outcomes = await Promise.allSettled([repository.changePackage(id, 'HC_PRO'), repository.changePackage(id, 'HC_PRO')]);
+    expect(outcomes.map((item) => item.status)).toEqual(['fulfilled', 'rejected']);
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(1);
+    expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the original package and permissions when the transaction fails', async () => {
+    let stored = { packageCode: 'HC_FREE', permissions: ['old'] };
+    transaction.mockImplementation(async (callback: unknown) => {
+      const draft = { packageCode: stored.packageCode, permissions: [...stored.permissions] };
+      const tx = {
+        $queryRaw: vi.fn(),
+        tenant_registrations: {
+          findUnique: vi.fn().mockResolvedValue({ id, status: 'ACTIVE', tenant_id: tenantId, packages: { code: draft.packageCode } }),
+          update: vi.fn().mockImplementation(async () => { draft.packageCode = 'HC_PRO'; }),
+        },
+        packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, package_permissions: [{ system_permissions: { code: 'new', name: 'New', description: '', group_code: 'x', display_order: 1 } }] }) },
+        tenant_permissions: {
+          deleteMany: vi.fn().mockImplementation(async () => { draft.permissions = []; }),
+          createMany: vi.fn().mockRejectedValue(new Error('write failed')),
+        },
+      };
+      const result = await (callback as (value: typeof tx) => Promise<unknown>)(tx);
+      stored = draft;
+      return result;
+    });
+    await expect(repository.changePackage(id, 'HC_PRO')).rejects.toThrow('write failed');
+    expect(stored).toEqual({ packageCode: 'HC_FREE', permissions: ['old'] });
+  });
+
   it('uses the database unique tenant key for concurrent creation', async () => {
     let stored = false;
     create.mockImplementation(async () => {

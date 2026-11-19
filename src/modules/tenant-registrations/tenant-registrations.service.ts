@@ -35,6 +35,7 @@ export class TenantRegistrationsService {
       status: row.status,
       startedAt: row.started_at,
       endedAt: row.ended_at,
+      cancelledAt: row.cancelled_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       package: {
@@ -56,6 +57,25 @@ export class TenantRegistrationsService {
 
   private authorize(userId?: string) {
     return this.auth.authorize(userId, 'tenant registrations');
+  }
+
+  async cancel(userId: string | undefined, id: string) {
+    await this.authorize(userId);
+    return this.detail(await this.repository.cancel(id));
+  }
+
+  async reactivate(userId: string | undefined, id: string) {
+    await this.authorize(userId);
+    return this.detail(await this.repository.reactivate(id));
+  }
+
+  async changePackage(
+    userId: string | undefined,
+    id: string,
+    code: 'HC_FREE' | 'HC_PRO',
+  ) {
+    await this.authorize(userId);
+    return this.detail(await this.repository.changePackage(id, code));
   }
 
   async create(userId: string | undefined, dto: CreateTenantRegistrationDto) {

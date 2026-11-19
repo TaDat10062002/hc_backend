@@ -83,6 +83,7 @@ describe('GET /api/v1/system-permissions', () => {
         description: row.description,
         groupCode: row.group_code,
         displayOrder: row.display_order,
+        checked: false,
       })),
       message: 'System permission catalog retrieved successfully',
     });

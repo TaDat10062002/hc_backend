@@ -1,4 +1,4 @@
-import { BadRequestException, ValidationPipe, type INestApplication } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
@@ -33,7 +33,7 @@ describe('Tenant registrations API', () => {
   const repository = {
     create: vi.fn(), findById: vi.fn(), list: vi.fn(),
     updatePending: vi.fn(), deletePending: vi.fn(), deletePendingMany: vi.fn(),
-    activate: vi.fn(),
+    activate: vi.fn(), cancel: vi.fn(), reactivate: vi.fn(), changePackage: vi.fn(),
   };
   const api = () => request(app.getHttpServer());
 
@@ -90,6 +90,10 @@ describe('Tenant registrations API', () => {
       () => api().delete(`/api/v1/tenant-registrations/${id}`),
       () => api().delete('/api/v1/tenant-registrations/bulk').send({ selectedIds: [id] }),
       () => api().post(`/api/v1/tenant-registrations/${id}/active`).send({ startedAt: '2026-11-18T00:00:00Z', endedAt: '2027-11-18T00:00:00Z' }),
+      () => api().post(`/api/v1/tenant-registrations/${id}/cancel`),
+      () => api().post(`/api/v1/tenant-registrations/${id}/reactivate`),
+      () => api().post(`/api/v1/tenant-registrations/${id}/upgrade`),
+      () => api().post(`/api/v1/tenant-registrations/${id}/downgrade`),
     ];
     for (const call of routes()) await call().expect(401);
     for (const user of [null, { status: 'INACTIVE', roles: { code: 'SUPERADMIN' } }]) {
@@ -253,13 +257,47 @@ describe('Tenant registrations API', () => {
     expect(JSON.stringify(active.body)).not.toContain('initialPassword');
   });
 
+  it('reactivates cancelled registrations and reports invalid or missing registrations', async () => {
+    repository.reactivate.mockResolvedValueOnce(row({ status: 'ACTIVE', cancelled_at: null }));
+    const result = await api().post(`/api/v1/tenant-registrations/${id}/reactivate`).set('x-test-session', '1').expect(200);
+    expect(result.body.data).toMatchObject({ status: 'ACTIVE', cancelledAt: null });
+    await api().post('/api/v1/tenant-registrations/bad/reactivate').set('x-test-session', '1').expect(400);
+    repository.reactivate.mockRejectedValueOnce(new NotFoundException());
+    await api().post(`/api/v1/tenant-registrations/${id}/reactivate`).set('x-test-session', '1').expect(404);
+    repository.reactivate.mockRejectedValueOnce(new ConflictException());
+    await api().post(`/api/v1/tenant-registrations/${id}/reactivate`).set('x-test-session', '1').expect(409);
+  });
+
+  it('cancels and exposes the cancellation timestamp', async () => {
+    repository.cancel.mockResolvedValueOnce(row({ status: 'CANCELLED', cancelled_at: new Date('2026-11-19T00:00:00Z') }));
+    const result = await api().post(`/api/v1/tenant-registrations/${id}/cancel`).set('x-test-session', '1').expect(200);
+    expect(result.body.data).toMatchObject({ status: 'CANCELLED', cancelledAt: '2026-11-19T00:00:00.000Z', packageId });
+    expect(repository.cancel).toHaveBeenCalledWith(id);
+    await api().post('/api/v1/tenant-registrations/bad/cancel').set('x-test-session', '1').expect(400);
+    repository.cancel.mockRejectedValueOnce(new NotFoundException());
+    await api().post(`/api/v1/tenant-registrations/${id}/cancel`).set('x-test-session', '1').expect(404);
+  });
+
+  it('routes package changes and reports invalid requests and conflicts', async () => {
+    for (const [action, code] of [['upgrade', 'HC_PRO'], ['downgrade', 'HC_FREE']] as const) {
+      repository.changePackage.mockResolvedValueOnce(row({ status: 'ACTIVE' }));
+      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').expect(200);
+      expect(repository.changePackage).toHaveBeenLastCalledWith(id, code);
+      await api().post(`/api/v1/tenant-registrations/bad/${action}`).set('x-test-session', '1').expect(400);
+      repository.changePackage.mockRejectedValueOnce(new NotFoundException());
+      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').expect(404);
+      repository.changePackage.mockRejectedValueOnce(new ConflictException());
+      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').expect(409);
+    }
+  });
+
   it('documents all routes including activation without a public route', () => {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     const paths = Object.keys(document.paths).filter((path) => path.startsWith('/api/v1/tenant-registrations'));
-    expect(paths).toEqual(['/api/v1/tenant-registrations', '/api/v1/tenant-registrations/bulk', '/api/v1/tenant-registrations/{id}', '/api/v1/tenant-registrations/{id}/active']);
+    expect(paths).toEqual(['/api/v1/tenant-registrations/{id}/reactivate', '/api/v1/tenant-registrations/{id}/cancel', '/api/v1/tenant-registrations/{id}/upgrade', '/api/v1/tenant-registrations/{id}/downgrade', '/api/v1/tenant-registrations', '/api/v1/tenant-registrations/bulk', '/api/v1/tenant-registrations/{id}', '/api/v1/tenant-registrations/{id}/active']);
     expect(document.paths['/api/v1/tenant-registrations/bulk']?.delete?.requestBody).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations']?.post?.responses?.['201']?.content?.['application/json']?.example)
-      .toMatchObject({ data: { tenantEmail: 'contact@acme.com', package: { code: 'PRO', name: 'Pro', description: 'Gói Pro', maxUsers: 15 } } });
+      .toMatchObject({ data: { tenantEmail: 'contact@acme.com', package: { code: 'HC_PRO', name: 'HC_PRO', description: 'Gói HC_PRO', maxUsers: 15 } } });
     expect(document.paths['/api/v1/tenant-registrations/{id}']?.put?.responses?.['409']).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations/{id}']?.delete?.responses?.['409']).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations/{id}']?.patch).toBeUndefined();
