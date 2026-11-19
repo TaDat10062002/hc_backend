@@ -27,6 +27,8 @@
 
 ## API documentation
 
+Luồng đăng ký gói hiện hành: [kích hoạt ban đầu, nâng Free → Pro và hạ Pro → Free](docs/tenant-registration-lifecycle.md).
+
 Set `NODE_ENV=development` and start the backend, then open `http://localhost:3000/api/v1/docs` to browse the Swagger UI. Swagger is not mounted in other environments. Authentication endpoints use the `helpcenter.sid` session cookie.
 
 ## Project setup

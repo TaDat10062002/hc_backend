@@ -33,6 +33,7 @@ import {
   CreateTenantRegistrationDto,
   ListTenantRegistrationsQueryDto,
   UpdateTenantRegistrationDto,
+  UpgradeTenantRegistrationDto,
 } from './dto/tenant-registration.dto.js';
 import { TenantRegistrationsService } from './tenant-registrations.service.js';
 
@@ -44,7 +45,6 @@ const registrationExample = {
   status: 'PENDING',
   startedAt: null,
   endedAt: null,
-  cancelledAt: null,
   createdAt: '2026-11-18T00:00:00.000Z',
   updatedAt: '2026-11-18T00:00:00.000Z',
   package: {
@@ -72,49 +72,28 @@ const response = (message: string, data: unknown) => ({
 export class TenantRegistrationsController {
   constructor(private readonly registrations: TenantRegistrationsService) {}
 
-  @Post(':id/reactivate')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Reactivate a cancelled tenant registration' })
-  @ApiOkResponse({ content: response('Tenant registration reactivated successfully', registrationExample) })
-  @ApiBadRequestResponse({ description: 'Invalid UUID.' })
-  @ApiNotFoundResponse({ description: 'Registration not found.' })
-  @ApiConflictResponse({ description: 'Registration is not cancelled.' })
-  @ResponseMessage('Tenant registration reactivated successfully')
-  reactivate(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.registrations.reactivate(request.session?.userId, id);
-  }
-
-  @Post(':id/cancel')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Cancel a tenant registration' })
-  @ApiOkResponse({ content: response('Tenant registration cancelled successfully', { ...registrationExample, status: 'CANCELLED', cancelledAt: '2026-11-19T00:00:00.000Z' }) })
-  @ApiBadRequestResponse({ description: 'Invalid UUID.' })
-  @ApiNotFoundResponse({ description: 'Registration not found.' })
-  @ResponseMessage('Tenant registration cancelled successfully')
-  cancel(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.registrations.cancel(request.session?.userId, id);
-  }
-
   @Post(':id/upgrade')
   @HttpCode(200)
   @ApiOperation({ summary: 'Upgrade ACTIVE HC_FREE registration to HC_PRO' })
+  @ApiBody({ type: UpgradeTenantRegistrationDto })
   @ApiOkResponse({
     content: response(
       'Tenant registration package changed successfully',
       registrationExample,
     ),
   })
-  @ApiBadRequestResponse({ description: 'Invalid UUID.' })
+  @ApiBadRequestResponse({ description: 'Invalid UUID or missing/invalid started_at and ended_at.' })
   @ApiNotFoundResponse({
     description: 'Registration or target package missing.',
   })
   @ApiConflictResponse({ description: 'Invalid source status or package.' })
   @ResponseMessage('Tenant registration package changed successfully')
-  upgrade(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
+  upgrade(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpgradeTenantRegistrationDto) {
     return this.registrations.changePackage(
       request.session?.userId,
       id,
       'HC_PRO',
+      dto,
     );
   }
 

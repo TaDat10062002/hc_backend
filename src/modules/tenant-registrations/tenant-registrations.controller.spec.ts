@@ -16,6 +16,7 @@ const id = '33333333-3333-4333-8333-333333333333';
 const tenantId = '22222222-2222-4222-8222-222222222222';
 const packageId = '11111111-1111-4111-8111-111111111111';
 const otherId = '44444444-4444-4444-8444-444444444444';
+const upgradeDates = { started_at: '2026-11-19T00:00:00Z', ended_at: '2027-11-19T00:00:00Z' };
 const row = (overrides: Record<string, unknown> = {}) => ({
   id, tenant_id: tenantId, package_id: packageId, status: 'PENDING',
   started_at: null, ended_at: null,
@@ -33,7 +34,7 @@ describe('Tenant registrations API', () => {
   const repository = {
     create: vi.fn(), findById: vi.fn(), list: vi.fn(),
     updatePending: vi.fn(), deletePending: vi.fn(), deletePendingMany: vi.fn(),
-    activate: vi.fn(), cancel: vi.fn(), reactivate: vi.fn(), changePackage: vi.fn(),
+    activate: vi.fn(), changePackage: vi.fn(),
   };
   const api = () => request(app.getHttpServer());
 
@@ -90,9 +91,7 @@ describe('Tenant registrations API', () => {
       () => api().delete(`/api/v1/tenant-registrations/${id}`),
       () => api().delete('/api/v1/tenant-registrations/bulk').send({ selectedIds: [id] }),
       () => api().post(`/api/v1/tenant-registrations/${id}/active`).send({ startedAt: '2026-11-18T00:00:00Z', endedAt: '2027-11-18T00:00:00Z' }),
-      () => api().post(`/api/v1/tenant-registrations/${id}/cancel`),
-      () => api().post(`/api/v1/tenant-registrations/${id}/reactivate`),
-      () => api().post(`/api/v1/tenant-registrations/${id}/upgrade`),
+      () => api().post(`/api/v1/tenant-registrations/${id}/upgrade`).send(upgradeDates),
       () => api().post(`/api/v1/tenant-registrations/${id}/downgrade`),
     ];
     for (const call of routes()) await call().expect(401);
@@ -248,6 +247,27 @@ describe('Tenant registrations API', () => {
     expect(JSON.stringify(response.body)).not.toContain('123456789');
   });
 
+  it('activates HC_FREE without dates and keeps HC_PRO dates required', async () => {
+    const url = `/api/v1/tenant-registrations/${id}/active`;
+    const free = row({ packages: { ...row().packages, code: 'HC_FREE' } });
+    repository.findById.mockResolvedValueOnce(free);
+    const activated = await repository.activate.getMockImplementation()!();
+    repository.activate.mockResolvedValueOnce({
+      ...activated,
+      registration: { ...free, status: 'ACTIVE' },
+    });
+    const result = await api().post(url).set('x-test-session', '1').send({}).expect(200);
+    expect(result.body.data.registration).toMatchObject({
+      status: 'ACTIVE', startedAt: null, endedAt: null, package: { code: 'HC_FREE' },
+    });
+    expect(repository.activate).toHaveBeenCalledWith(id, null, null, expect.stringMatching(/^\$argon2/));
+    repository.activate.mockClear();
+    for (const body of [{}, { startedAt: '2026-11-18T00:00:00Z' }, { endedAt: '2027-11-18T00:00:00Z' }]) {
+      await api().post(url).set('x-test-session', '1').send(body).expect(400);
+    }
+    expect(repository.activate).not.toHaveBeenCalled();
+  });
+
   it('exposes nullable dates on reads without exposing initial password', async () => {
     const pending = await api().get(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(200);
     expect(pending.body.data).toMatchObject({ startedAt: null, endedAt: null });
@@ -257,44 +277,23 @@ describe('Tenant registrations API', () => {
     expect(JSON.stringify(active.body)).not.toContain('initialPassword');
   });
 
-  it('reactivates cancelled registrations and reports invalid or missing registrations', async () => {
-    repository.reactivate.mockResolvedValueOnce(row({ status: 'ACTIVE', cancelled_at: null }));
-    const result = await api().post(`/api/v1/tenant-registrations/${id}/reactivate`).set('x-test-session', '1').expect(200);
-    expect(result.body.data).toMatchObject({ status: 'ACTIVE', cancelledAt: null });
-    await api().post('/api/v1/tenant-registrations/bad/reactivate').set('x-test-session', '1').expect(400);
-    repository.reactivate.mockRejectedValueOnce(new NotFoundException());
-    await api().post(`/api/v1/tenant-registrations/${id}/reactivate`).set('x-test-session', '1').expect(404);
-    repository.reactivate.mockRejectedValueOnce(new ConflictException());
-    await api().post(`/api/v1/tenant-registrations/${id}/reactivate`).set('x-test-session', '1').expect(409);
-  });
-
-  it('cancels and exposes the cancellation timestamp', async () => {
-    repository.cancel.mockResolvedValueOnce(row({ status: 'CANCELLED', cancelled_at: new Date('2026-11-19T00:00:00Z') }));
-    const result = await api().post(`/api/v1/tenant-registrations/${id}/cancel`).set('x-test-session', '1').expect(200);
-    expect(result.body.data).toMatchObject({ status: 'CANCELLED', cancelledAt: '2026-11-19T00:00:00.000Z', packageId });
-    expect(repository.cancel).toHaveBeenCalledWith(id);
-    await api().post('/api/v1/tenant-registrations/bad/cancel').set('x-test-session', '1').expect(400);
-    repository.cancel.mockRejectedValueOnce(new NotFoundException());
-    await api().post(`/api/v1/tenant-registrations/${id}/cancel`).set('x-test-session', '1').expect(404);
-  });
-
   it('routes package changes and reports invalid requests and conflicts', async () => {
     for (const [action, code] of [['upgrade', 'HC_PRO'], ['downgrade', 'HC_FREE']] as const) {
       repository.changePackage.mockResolvedValueOnce(row({ status: 'ACTIVE' }));
-      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').expect(200);
-      expect(repository.changePackage).toHaveBeenLastCalledWith(id, code);
+      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').send(action === 'upgrade' ? upgradeDates : {}).expect(200);
+      expect(repository.changePackage).toHaveBeenLastCalledWith(id, code, action === 'upgrade' ? { startedAt: new Date(upgradeDates.started_at), endedAt: new Date(upgradeDates.ended_at) } : undefined);
       await api().post(`/api/v1/tenant-registrations/bad/${action}`).set('x-test-session', '1').expect(400);
       repository.changePackage.mockRejectedValueOnce(new NotFoundException());
-      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').expect(404);
+      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').send(action === 'upgrade' ? upgradeDates : {}).expect(404);
       repository.changePackage.mockRejectedValueOnce(new ConflictException());
-      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').expect(409);
+      await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').send(action === 'upgrade' ? upgradeDates : {}).expect(409);
     }
   });
 
   it('documents all routes including activation without a public route', () => {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     const paths = Object.keys(document.paths).filter((path) => path.startsWith('/api/v1/tenant-registrations'));
-    expect(paths).toEqual(['/api/v1/tenant-registrations/{id}/reactivate', '/api/v1/tenant-registrations/{id}/cancel', '/api/v1/tenant-registrations/{id}/upgrade', '/api/v1/tenant-registrations/{id}/downgrade', '/api/v1/tenant-registrations', '/api/v1/tenant-registrations/bulk', '/api/v1/tenant-registrations/{id}', '/api/v1/tenant-registrations/{id}/active']);
+    expect(paths).toEqual(['/api/v1/tenant-registrations/{id}/upgrade', '/api/v1/tenant-registrations/{id}/downgrade', '/api/v1/tenant-registrations', '/api/v1/tenant-registrations/bulk', '/api/v1/tenant-registrations/{id}', '/api/v1/tenant-registrations/{id}/active']);
     expect(document.paths['/api/v1/tenant-registrations/bulk']?.delete?.requestBody).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations']?.post?.responses?.['201']?.content?.['application/json']?.example)
       .toMatchObject({ data: { tenantEmail: 'contact@acme.com', package: { code: 'HC_PRO', name: 'HC_PRO', description: 'Gói HC_PRO', maxUsers: 15 } } });
@@ -303,5 +302,24 @@ describe('Tenant registrations API', () => {
     expect(document.paths['/api/v1/tenant-registrations/{id}']?.patch).toBeUndefined();
     expect(document.paths['/api/v1/tenant-registrations/{id}/active']?.post?.requestBody).toBeDefined();
     expect(document.paths['/api/v1/tenant-registrations/{id}/active']?.post?.responses?.['200']).toBeDefined();
+    expect(document.paths['/api/v1/tenant-registrations/{id}/upgrade']?.post?.requestBody).toBeDefined();
+    expect(document.components?.schemas?.UpgradeTenantRegistrationDto).toMatchObject({ required: ['started_at', 'ended_at'] });
+  });
+
+  it('requires valid snake_case upgrade dates without changing the registration on failure', async () => {
+    for (const invalid of [
+      {}, { started_at: upgradeDates.started_at }, { ended_at: upgradeDates.ended_at },
+      { ...upgradeDates, started_at: null }, { ...upgradeDates, ended_at: 'not-a-date' },
+      { ...upgradeDates, started_at: '2026-11-19T00:00:00' },
+      { started_at: upgradeDates.ended_at, ended_at: upgradeDates.started_at },
+      { startedAt: upgradeDates.started_at, endedAt: upgradeDates.ended_at },
+      { ...upgradeDates, extra: true },
+    ]) {
+      await api().post(`/api/v1/tenant-registrations/${id}/upgrade`).set('x-test-session', '1').send(invalid).expect(400);
+    }
+    expect(repository.changePackage).not.toHaveBeenCalled();
+    repository.changePackage.mockResolvedValueOnce(row({ status: 'ACTIVE' }));
+    await api().post(`/api/v1/tenant-registrations/${id}/upgrade`).set('x-test-session', '1')
+      .send({ started_at: upgradeDates.started_at, ended_at: upgradeDates.started_at }).expect(200);
   });
 });

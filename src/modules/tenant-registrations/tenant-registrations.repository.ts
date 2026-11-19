@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -26,38 +27,7 @@ const detailInclude = {
 export class TenantRegistrationsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  reactivate(id: string) {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
-      const row = await tx.tenant_registrations.findUnique({ where: { id }, include: detailInclude });
-      if (!row) throw new NotFoundException('Tenant registration not found.');
-      if (row.status !== 'CANCELLED') throw new ConflictException('Only cancelled registrations can be reactivated.');
-      return tx.tenant_registrations.update({
-        where: { id },
-        data: { status: row.started_at ? 'ACTIVE' : 'PENDING', cancelled_at: null },
-        include: detailInclude,
-      });
-    });
-  }
-
-  cancel(id: string) {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
-      const row = await tx.tenant_registrations.findUnique({
-        where: { id },
-        include: detailInclude,
-      });
-      if (!row) throw new NotFoundException('Tenant registration not found.');
-      if (row.status === 'CANCELLED') return row;
-      return tx.tenant_registrations.update({
-        where: { id },
-        data: { status: 'CANCELLED', cancelled_at: new Date() },
-        include: detailInclude,
-      });
-    });
-  }
-
-  changePackage(id: string, code: 'HC_FREE' | 'HC_PRO') {
+  changePackage(id: string, code: 'HC_FREE' | 'HC_PRO', period?: { startedAt: Date; endedAt: Date }) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
       const row = await tx.tenant_registrations.findUnique({
@@ -81,6 +51,8 @@ export class TenantRegistrationsRepository {
         },
       });
       if (!target) throw new NotFoundException(`Package ${code} not found.`);
+      if (code === 'HC_PRO' && !period)
+        throw new BadRequestException('started_at and ended_at are required for upgrade.');
       if (code === 'HC_FREE') {
         const count = await tx.users.count({
           where: {
@@ -108,9 +80,15 @@ export class TenantRegistrationsRepository {
       );
       if (permissions.length)
         await tx.tenant_permissions.createMany({ data: permissions });
+      const now = new Date();
       return tx.tenant_registrations.update({
         where: { id },
-        data: { package_id: target.id, updated_at: new Date() },
+        data: {
+          package_id: target.id,
+          started_at: code === 'HC_FREE' ? now : period!.startedAt,
+          ended_at: code === 'HC_FREE' ? null : period!.endedAt,
+          updated_at: now,
+        },
         include: detailInclude,
       });
     });
@@ -194,7 +172,7 @@ export class TenantRegistrationsRepository {
     });
   }
 
-  activate(id: string, startedAt: Date, endedAt: Date, passwordHash: string) {
+  activate(id: string, startedAt: Date | null, endedAt: Date | null, passwordHash: string) {
     return this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE
@@ -217,6 +195,9 @@ export class TenantRegistrationsRepository {
       });
       if (!registration) return { kind: 'missing' } as const;
       if (registration.status !== 'PENDING') return { kind: 'active' } as const;
+      const isFree = registration.packages.code === 'HC_FREE';
+      if (!isFree && (!startedAt || !endedAt))
+        throw new BadRequestException('startedAt and endedAt are required for this package.');
       const role = await tx.roles.findUnique({
         where: { code: 'ADMIN' },
         select: { id: true },
@@ -262,8 +243,8 @@ export class TenantRegistrationsRepository {
         where: { id, status: 'PENDING' },
         data: {
           status: 'ACTIVE',
-          started_at: startedAt,
-          ended_at: endedAt,
+          started_at: isFree ? null : startedAt,
+          ended_at: isFree ? null : endedAt,
           updated_at: new Date(),
         },
         include: detailInclude,

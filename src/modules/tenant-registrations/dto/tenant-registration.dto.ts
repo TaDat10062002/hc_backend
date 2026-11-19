@@ -25,15 +25,29 @@ export class UpdateTenantRegistrationDto {
 }
 
 export class ActivateTenantRegistrationDto {
-  @ApiProperty({ example: '2026-11-18T00:00:00.000Z', format: 'date-time' })
+  @ApiPropertyOptional({ example: '2026-11-18T00:00:00.000Z', format: 'date-time', description: 'Required for HC_PRO; omitted for HC_FREE.' })
+  @IsOptional()
   @IsDateString({ strict: true })
   @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
-  startedAt: string;
+  startedAt?: string;
 
-  @ApiProperty({ example: '2027-11-18T00:00:00.000Z', format: 'date-time' })
+  @ApiPropertyOptional({ example: '2027-11-18T00:00:00.000Z', format: 'date-time', description: 'Required for HC_PRO; omitted for HC_FREE.' })
+  @IsOptional()
   @IsDateString({ strict: true })
   @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
-  endedAt: string;
+  endedAt?: string;
+}
+
+export class UpgradeTenantRegistrationDto {
+  @ApiProperty({ example: '2026-11-19T00:00:00.000Z', format: 'date-time' })
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+  started_at: string;
+
+  @ApiProperty({ example: '2027-11-19T00:00:00.000Z', format: 'date-time' })
+  @IsDateString({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+  ended_at: string;
 }
 
 export class ListTenantRegistrationsQueryDto {
@@ -52,10 +66,10 @@ export class ListTenantRegistrationsQueryDto {
   @IsUUID()
   tenantId?: string;
 
-  @ApiPropertyOptional({ enum: ['PENDING', 'ACTIVE', 'CANCELLED'] })
+  @ApiPropertyOptional({ enum: ['PENDING', 'ACTIVE'] })
   @IsOptional()
-  @IsIn(['PENDING', 'ACTIVE', 'CANCELLED'])
-  status?: 'PENDING' | 'ACTIVE' | 'CANCELLED';
+  @IsIn(['PENDING', 'ACTIVE'])
+  status?: 'PENDING' | 'ACTIVE';
 
   @ApiPropertyOptional({
     example: 'pro',

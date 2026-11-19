@@ -12,6 +12,7 @@ import {
   CreateTenantRegistrationDto,
   ListTenantRegistrationsQueryDto,
   UpdateTenantRegistrationDto,
+  UpgradeTenantRegistrationDto,
 } from './dto/tenant-registration.dto.js';
 import { TenantRegistrationsRepository } from './tenant-registrations.repository.js';
 
@@ -35,7 +36,6 @@ export class TenantRegistrationsService {
       status: row.status,
       startedAt: row.started_at,
       endedAt: row.ended_at,
-      cancelledAt: row.cancelled_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       package: {
@@ -59,23 +59,22 @@ export class TenantRegistrationsService {
     return this.auth.authorize(userId, 'tenant registrations');
   }
 
-  async cancel(userId: string | undefined, id: string) {
-    await this.authorize(userId);
-    return this.detail(await this.repository.cancel(id));
-  }
-
-  async reactivate(userId: string | undefined, id: string) {
-    await this.authorize(userId);
-    return this.detail(await this.repository.reactivate(id));
-  }
-
   async changePackage(
     userId: string | undefined,
     id: string,
     code: 'HC_FREE' | 'HC_PRO',
+    dto?: UpgradeTenantRegistrationDto,
   ) {
     await this.authorize(userId);
-    return this.detail(await this.repository.changePackage(id, code));
+    let period: { startedAt: Date; endedAt: Date } | undefined;
+    if (code === 'HC_PRO') {
+      const startedAt = new Date(dto?.started_at ?? '');
+      const endedAt = new Date(dto?.ended_at ?? '');
+      if (!Number.isFinite(startedAt.getTime()) || !Number.isFinite(endedAt.getTime()) || startedAt > endedAt)
+        throw new BadRequestException('started_at and ended_at are required; started_at must be before or equal to ended_at.');
+      period = { startedAt, endedAt };
+    }
+    return this.detail(await this.repository.changePackage(id, code, period));
   }
 
   async create(userId: string | undefined, dto: CreateTenantRegistrationDto) {
@@ -181,12 +180,19 @@ export class TenantRegistrationsService {
     dto: ActivateTenantRegistrationDto,
   ) {
     await this.authorize(userId);
-    const startedAt = new Date(dto.startedAt);
-    const endedAt = new Date(dto.endedAt);
+    const startedAt = dto.startedAt ? new Date(dto.startedAt) : null;
+    const endedAt = dto.endedAt ? new Date(dto.endedAt) : null;
+    if (!startedAt || !endedAt) {
+      const registration = await this.repository.findById(id);
+      if (!registration)
+        throw new NotFoundException('Tenant registration not found.');
+      if (registration.packages.code !== 'HC_FREE')
+        throw new BadRequestException('startedAt and endedAt are required for this package.');
+    }
     if (
-      !Number.isFinite(startedAt.getTime()) ||
-      !Number.isFinite(endedAt.getTime()) ||
-      startedAt > endedAt
+      (startedAt && !Number.isFinite(startedAt.getTime())) ||
+      (endedAt && !Number.isFinite(endedAt.getTime())) ||
+      (startedAt && endedAt && startedAt > endedAt)
     )
       throw new BadRequestException(
         'startedAt must be before or equal to endedAt.',

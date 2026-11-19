@@ -80,7 +80,6 @@ model tenant_registrations {
   status     tenant_registration_status @default(PENDING)
   started_at DateTime?                  @db.Timestamptz(6)
   ended_at   DateTime?                  @db.Timestamptz(6)
-  cancelled_at DateTime?                @db.Timestamptz(6)
   created_at DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at DateTime                   @default(now()) @db.Timestamptz(6)
   tenants    tenants                    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -117,7 +116,6 @@ enum package_status {
 enum tenant_registration_status {
   PENDING
   ACTIVE
-  CANCELLED
 }
 
 enum tenant_status {

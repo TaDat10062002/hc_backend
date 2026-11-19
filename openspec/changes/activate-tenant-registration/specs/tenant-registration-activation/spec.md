@@ -18,18 +18,22 @@ Cho phép SUPERADMIN kích hoạt đăng ký gói của một tenant, ghi thời
 - **THEN** API trả `403` và không thay đổi dữ liệu
 
 ### Requirement: Nhận thời hạn kích hoạt từ client
-API MUST nhận ID đăng ký dạng UUID trên URL. Body MUST chỉ gồm `startedAt`, `endedAt` là hai thời điểm ISO 8601 có múi giờ hợp lệ và `startedAt <= endedAt`.
+API MUST nhận ID đăng ký dạng UUID trên URL. Với `HC_PRO`, body MUST gồm `startedAt`, `endedAt` là hai thời điểm ISO 8601 có múi giờ hợp lệ và `startedAt <= endedAt`. Với `HC_FREE`, client gửi `{}` và backend MUST lưu cả hai ngày là `null`; backend MUST xác định gói từ đăng ký sau khi khóa hàng.
+
+#### Scenario: Kích hoạt Free không cần ngày
+- **WHEN** SUPERADMIN kích hoạt đăng ký `PENDING/HC_FREE` không gửi ngày
+- **THEN** đăng ký chuyển thành `ACTIVE`, cả hai ngày là `null`, ADMIN và quyền được tạo trong cùng transaction
 
 #### Scenario: Kích hoạt với thời hạn hợp lệ
 - **WHEN** SUPERADMIN kích hoạt đăng ký với hai thời điểm hợp lệ và `startedAt <= endedAt`
 - **THEN** API dùng đúng hai thời điểm đó để kích hoạt
 
 #### Scenario: Dữ liệu đầu vào không hợp lệ
-- **WHEN** ID sai định dạng, thiếu ngày, ngày sai định dạng, không có múi giờ, `startedAt > endedAt` hoặc body có trường ngoài hợp đồng
+- **WHEN** ID sai định dạng, gói Pro thiếu ngày, ngày gửi lên sai định dạng, không có múi giờ, `startedAt > endedAt` hoặc body có trường ngoài hợp đồng
 - **THEN** API trả `400` và không thay đổi dữ liệu
 
 ### Requirement: Chỉ kích hoạt đăng ký PENDING
-API MUST chỉ chuyển đăng ký `PENDING` sang `ACTIVE` một lần. Đăng ký `PENDING` MUST có cả hai ngày null. Đăng ký `ACTIVE` MUST có cả hai ngày và `started_at <= ended_at`.
+API MUST chỉ chuyển đăng ký `PENDING` sang `ACTIVE` một lần. Đăng ký `PENDING` MUST có cả hai ngày null. Đăng ký `ACTIVE` MUST có cả hai ngày null hoặc có ngày bắt đầu và ngày kết thúc nullable; nếu có ngày kết thúc thì bắt đầu không sau kết thúc. Kích hoạt Pro MUST yêu cầu cả hai ngày. Nâng Pro MUST lưu thời hạn từ body upgrade; hạ Free MUST đặt bắt đầu hiện tại và kết thúc null.
 
 #### Scenario: Kích hoạt lần đầu
 - **WHEN** ID trỏ tới đăng ký `PENDING` hợp lệ
@@ -88,7 +92,7 @@ Kích hoạt thành công MUST trả `200` với đăng ký đã `ACTIVE`, thôn
 - **THEN** đăng ký có trạng thái và hai thời điểm đã lưu, nhưng các API đọc đó không trả mật khẩu ban đầu
 
 ### Requirement: UI hỗ trợ kích hoạt và hiển thị kết quả
-Trang quản lý đăng ký tenant MUST cho phép SUPERADMIN kích hoạt đăng ký `PENDING`. UI MUST cho chọn ngày bắt đầu/kết thúc và đặt giờ phút `00:00` theo múi giờ thiết bị khi gửi API. Sau khi thành công, UI MUST hiển thị thông tin đăng ký, quyền và ADMIN mới tạo, gồm mật khẩu ban đầu từ response; danh sách MUST phản ánh trạng thái mới.
+Trang quản lý đăng ký tenant MUST cho phép SUPERADMIN kích hoạt đăng ký `PENDING`. UI MUST chỉ cho chọn ngày bắt đầu/kết thúc với `HC_PRO`, đặt giờ phút `00:00` theo múi giờ thiết bị khi gửi API. Với `HC_FREE`, UI MUST ẩn ô ngày và gửi `{}`. Sau khi thành công, UI MUST hiển thị thông tin đăng ký, quyền và ADMIN mới tạo, gồm mật khẩu ban đầu từ response; danh sách MUST phản ánh trạng thái mới. Ngày null MUST hiển thị “Không áp dụng”.
 
 #### Scenario: Kích hoạt trên trang quản lý
 - **WHEN** SUPERADMIN chọn hai ngày hợp lệ để kích hoạt đăng ký
