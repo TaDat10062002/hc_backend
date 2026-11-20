@@ -47,10 +47,12 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
     );
     const users = new UsersService(
       {
-        write: async (operation: Parameters<UsersRepository['write']>[0]) => {
-          if (operation.kind === 'update') Object.assign(user, operation.data);
-          if (operation.kind === 'password')
-            passwordHash = operation.password_hash;
+        update: async (_id: string, data: { name?: string }) => {
+          Object.assign(user, data);
+          return user;
+        },
+        updatePassword: async (_id: string, password: string) => {
+          passwordHash = password;
           return user;
         },
       } as unknown as UsersRepository,

@@ -1,4 +1,67 @@
+# Quyết định API hiện tại
+
+Đã xóa endpoint PATCH /api/v1/users/:id khỏi controller và Swagger; request trả 404 và không ghi dữ liệu. Không cho chỉnh sửa thông tin user sau khi tạo. Các endpoint trạng thái, mật khẩu, xóa và khôi phục giữ nguyên. Quyết định này thay thế các mô tả PATCH sửa thông tin bên dưới.
+
 # Quản lý tài khoản tenant (backend)
+
+## Khôi phục user hàng loạt về ACTIVE
+
+`POST /api/v1/users/bulk-restore` yêu cầu SUPERADMIN ACTIVE. Body chỉ nhận `ids`: từ 1 đến 100 UUID không trùng nhau (không phân biệt chữ hoa/thường), giống bulk-delete:
+
+```json
+{ "ids": ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"] }
+```
+
+Thành công trả HTTP 200:
+
+```json
+{ "success": true, "message": "Users restored successfully", "data": { "restoredCount": 2 } }
+```
+
+Chỉ khôi phục user DELETED có tenant và không mang role SUPERADMIN; role null được giữ nguyên. Tất cả user trong batch chuyển thẳng về ACTIVE, giữ tenant/role và dữ liệu liên kết, cập nhật updated_at. Mỗi tenant phải ACTIVE, có đăng ký ACTIVE, gói tồn tại và đủ suất cho toàn bộ batch sau khôi phục; số suất gồm ACTIVE + INACTIVE. Tenant chỉ có tối đa một ADMIN ACTIVE, kể cả ADMIN cùng được khôi phục trong batch.
+
+- 400: thiếu/sai kiểu ids, mảng rỗng, quá 100 UUID, UUID sai/trùng hoặc field lạ (kể cả status).
+- 401/403: session/tài khoản không hợp lệ hoặc thiếu quyền SUPERADMIN.
+- 404: user không tồn tại/ngoài phạm vi hoặc thiếu tenant; kiểm tra đủ phạm vi user trước trạng thái.
+- 409: có user chưa DELETED, tenant/đăng ký/gói không đủ điều kiện, hết hạn mức, xung đột ADMIN hoặc hết số lần retry đồng thời.
+
+Batch được xử lý trong một transaction, khóa đăng ký/tenant/user theo thứ tự cố định và đọc lại dữ liệu. Mọi lỗi trước commit rollback toàn bộ, kể cả khi đã khôi phục một user thuộc tenant khác; không có thành công một phần. Sau commit mới dọn cache identity từng user. Nếu Redis lỗi, API vẫn thành công và tiếp tục dọn các ID còn lại; cache cũ tuân theo TTL 60 giây hiện có.
+
+Kiểm thử HTTP và mock transaction kiểm tra rollback, hạn mức gộp, xung đột hai ADMIN trong batch, cache và retry. Không chạy database/Docker; chưa kiểm chứng tính an toàn đồng thời trên PostgreSQL thật.
+
+## Xóa mềm hàng loạt user
+
+`POST /api/v1/users/bulk-delete` yêu cầu session của SUPERADMIN ACTIVE. Body chỉ nhận `ids`, gồm 1–100 UUID không trùng nhau (không phân biệt chữ hoa/thường):
+
+```json
+{
+  "ids": [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222"
+  ]
+}
+```
+
+Thành công trả HTTP 200:
+
+```json
+{
+  "success": true,
+  "message": "Users deleted successfully",
+  "data": { "deletedCount": 2 }
+}
+```
+
+Xử lý toàn bộ danh sách trong một transaction, kể cả user thuộc nhiều tenant. Chỉ user có tenant, không phải SUPERADMIN và đang ACTIVE/INACTIVE được xóa; ADMIN và role null vẫn thuộc phạm vi. Thao tác chuyển status sang DELETED, cập nhật updated_at, giữ nguyên tenant/role và dữ liệu liên kết, giải phóng hạn mức. Không yêu cầu tenant hoặc đăng ký ACTIVE hay còn suất để xóa.
+
+- 400: thiếu/sai kiểu ids, mảng rỗng, quá 100 phần tử, UUID sai, ID trùng (kể cả khác chữ hoa/thường) hoặc trường lạ.
+- 401/403: session/tài khoản không hợp lệ hoặc không đủ quyền SUPERADMIN.
+- 404: có ít nhất một user không tồn tại hoặc ngoài phạm vi; ưu tiên kiểm tra đầy đủ phạm vi trước trạng thái.
+- 409: mọi ID trong phạm vi nhưng có user đã DELETED, hoặc hết số lần retry khi dữ liệu thay đổi đồng thời.
+
+Mọi lỗi trước commit rollback toàn bộ, không xóa một phần hoặc tự chia batch. Khóa đăng ký theo tenant_id, tenant theo id rồi user theo id tăng dần; đọc lại dữ liệu sau khóa, retry tối đa 3 lần nếu tập khóa thay đổi. Sau commit, dọn cache identity từng user; lỗi Redis không làm thất bại thao tác đã ghi và vẫn tiếp tục dọn các user còn lại. Cache cũ hết hạn theo TTL 60 giây hiện có.
+
+Kiểm thử dùng unit/mock transaction và HTTP contract, không chạy database hoặc Docker. Mock rollback và thứ tự truy vấn không chứng minh khóa hay tính an toàn đồng thời trên PostgreSQL thực tế.
 
 ## Triển khai và rollback
 

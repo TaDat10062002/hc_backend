@@ -28,20 +28,14 @@ export const tenantUserScope: Prisma.usersWhereInput = {
 };
 
 export type UserRow = Prisma.usersGetPayload<{ select: typeof userSelect }>;
-type UserWrite =
-  | {
-      kind: 'create';
-      name: string;
-      email: string;
-      tenant_id: string;
-      role: 'ADMIN' | 'EDITOR';
-      password_hash: string;
-    }
-  | { kind: 'update'; data: UpdateUserDto }
-  | { kind: 'status'; status: 'ACTIVE' | 'INACTIVE' }
-  | { kind: 'delete' }
-  | { kind: 'restore' }
-  | { kind: 'password'; password_hash: string };
+type CreateUserData = {
+  name: string;
+  email: string;
+  tenant_id: string;
+  role: 'ADMIN' | 'EDITOR';
+  password_hash: string;
+};
+type Transaction = Prisma.TransactionClient;
 class StaleTenantLock extends Error {}
 
 @Injectable()
@@ -69,166 +63,287 @@ export class UsersRepository {
     ]);
   }
 
-  async write(operation: UserWrite, id?: string): Promise<UserRow> {
+  create(data: CreateUserData): Promise<UserRow> {
+    return this.transaction(async (tx) => {
+      await this.lockTenants(tx, [data.tenant_id]);
+      await this.checkAdmission(tx, data.tenant_id);
+      const roleId = await this.findRoleId(tx, data.role);
+      await this.checkActiveAdmin(tx, data.tenant_id, data.role, 'ACTIVE');
+      return tx.users.create({
+        data: {
+          name: data.name,
+          email: data.email,
+          password_hash: data.password_hash,
+          tenant_id: data.tenant_id,
+          role_id: roleId,
+          status: 'ACTIVE',
+        },
+        select: userSelect,
+      });
+    });
+  }
+
+  update(id: string, data: UpdateUserDto): Promise<UserRow> {
+    return this.transaction(async (tx) => {
+      const current = await this.lockUser(tx, id);
+      this.checkStatus(current, false);
+      const targetId = data.tenant_id ?? current.tenant_id!;
+      if (targetId.toLowerCase() !== current.tenant_id!.toLowerCase())
+        throw new ConflictException('User cannot change tenant.');
+      const roleId =
+        data.role === undefined
+          ? undefined
+          : await this.findRoleId(tx, data.role);
+      await this.checkActiveAdmin(
+        tx,
+        targetId,
+        data.role ?? current.roles?.code,
+        current.status,
+        id,
+      );
+      return tx.users.update({
+        where: { id },
+        data: {
+          ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.email !== undefined ? { email: data.email } : {}),
+          ...(data.avatar_url !== undefined
+            ? { avatar_url: data.avatar_url }
+            : {}),
+          ...(roleId !== undefined ? { role_id: roleId } : {}),
+          updated_at: new Date(),
+        },
+        select: userSelect,
+      });
+    });
+  }
+
+  setStatus(id: string, status: 'ACTIVE' | 'INACTIVE'): Promise<UserRow> {
+    return this.transaction(async (tx) => {
+      const current = await this.lockUser(tx, id);
+      this.checkStatus(current, false);
+      await this.checkActiveAdmin(
+        tx,
+        current.tenant_id!,
+        current.roles?.code,
+        status,
+        id,
+      );
+      return tx.users.update({
+        where: { id },
+        data: { status, updated_at: new Date() },
+        select: userSelect,
+      });
+    });
+  }
+
+  delete(id: string): Promise<UserRow> {
+    return this.transaction(async (tx) => {
+      const current = await this.lockUser(tx, id);
+      this.checkStatus(current, false);
+      return tx.users.update({
+        where: { id },
+        data: { status: 'DELETED', updated_at: new Date() },
+        select: userSelect,
+      });
+    });
+  }
+
+  restore(id: string): Promise<UserRow> {
+    return this.transaction(async (tx) => {
+      const current = await this.lockUser(tx, id);
+      this.checkStatus(current, true);
+      await this.checkAdmission(tx, current.tenant_id!);
+      await this.checkActiveAdmin(
+        tx,
+        current.tenant_id!,
+        current.roles?.code,
+        'ACTIVE',
+        id,
+      );
+      return tx.users.update({
+        where: { id },
+        data: { status: 'ACTIVE', updated_at: new Date() },
+        select: userSelect,
+      });
+    });
+  }
+
+  bulkDelete(ids: string[]) {
+    return this.transaction(async (tx) => {
+      const current = await this.lockBulkUsers(tx, ids);
+      const where = { AND: [tenantUserScope, { id: { in: ids } }] };
+      for (const row of current) this.checkStatus(row, false);
+      const result = await tx.users.updateMany({
+        where,
+        data: { status: 'DELETED', updated_at: new Date() },
+      });
+      if (result.count !== ids.length) throw new StaleTenantLock();
+      return { deletedCount: result.count };
+    });
+  }
+
+  bulkRestore(ids: string[]) {
+    return this.transaction(async (tx) => {
+      const current = await this.lockBulkUsers(tx, ids);
+      for (const row of current) this.checkStatus(row, true);
+      // Each write is visible to the next check in this transaction, so users
+      // in the same batch compete for capacity and the ACTIVE ADMIN slot too.
+      for (const row of current) {
+        await this.checkAdmission(tx, row.tenant_id!);
+        await this.checkActiveAdmin(
+          tx,
+          row.tenant_id!,
+          row.roles?.code,
+          'ACTIVE',
+          row.id,
+        );
+        await tx.users.update({
+          where: { id: row.id },
+          data: { status: 'ACTIVE', updated_at: new Date() },
+          select: userSelect,
+        });
+      }
+      return { restoredCount: current.length };
+    });
+  }
+
+  private async lockBulkUsers(tx: Transaction, ids: string[]) {
+    const where = { AND: [tenantUserScope, { id: { in: ids } }] };
+    const initial = await tx.users.findMany({ where, select: userSelect });
+    if (initial.length !== ids.length)
+      throw new NotFoundException('User not found.');
+    const tenantIds = [...new Set(initial.map((row) => row.tenant_id!))].sort();
+    await this.lockTenants(tx, tenantIds);
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "id" FROM "users" WHERE "id" IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY "id" FOR UPDATE`,
+    );
+    const current = await tx.users.findMany({ where, select: userSelect });
+    if (current.length !== ids.length)
+      throw new NotFoundException('User not found.');
+    const initialTenants = new Map(
+      initial.map((row) => [row.id, row.tenant_id]),
+    );
+    if (current.some((row) => row.tenant_id !== initialTenants.get(row.id)))
+      throw new StaleTenantLock();
+    return current;
+  }
+
+  updatePassword(id: string, passwordHash: string): Promise<UserRow> {
+    return this.transaction(async (tx) => {
+      const current = await this.lockUser(tx, id);
+      this.checkStatus(current, false);
+      await this.checkActiveAdmin(
+        tx,
+        current.tenant_id!,
+        current.roles?.code,
+        current.status,
+        id,
+      );
+      return tx.users.update({
+        where: { id },
+        data: { password_hash: passwordHash, updated_at: new Date() },
+        select: userSelect,
+      });
+    });
+  }
+
+  private async lockTenants(tx: Transaction, tenantIds: string[]) {
+    // Chung điểm tuần tự hóa với changePackage/activate; luôn khóa theo cùng thứ tự.
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "id" FROM "tenant_registrations" WHERE "tenant_id" IN (${Prisma.join(tenantIds.map((v) => Prisma.sql`${v}::uuid`))}) ORDER BY "tenant_id" FOR UPDATE`,
+    );
+    await tx.$queryRaw(
+      Prisma.sql`SELECT "id" FROM "tenants" WHERE "id" IN (${Prisma.join(tenantIds.map((v) => Prisma.sql`${v}::uuid`))}) ORDER BY "id" FOR UPDATE`,
+    );
+  }
+
+  private async lockUser(
+    tx: Transaction,
+    id: string,
+    targetId?: string,
+  ): Promise<UserRow> {
+    const initial = await tx.users.findFirst({
+      where: { AND: [tenantUserScope, { id }] },
+      select: userSelect,
+    });
+    if (!initial) throw new NotFoundException('User not found.');
+    const tenantIds = [
+      ...new Set([initial.tenant_id!, targetId ?? initial.tenant_id!]),
+    ].sort();
+    await this.lockTenants(tx, tenantIds);
+    await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${id}::uuid FOR UPDATE`;
+    const current = await tx.users.findFirst({
+      where: { AND: [tenantUserScope, { id }] },
+      select: userSelect,
+    });
+    if (!current) throw new NotFoundException('User not found.');
+    if (current.tenant_id !== initial.tenant_id) throw new StaleTenantLock();
+    return current;
+  }
+
+  private checkStatus(user: UserRow, restore: boolean) {
+    if (restore ? user.status !== 'DELETED' : user.status === 'DELETED')
+      throw new ConflictException('User status does not allow this operation.');
+  }
+
+  private async checkAdmission(tx: Transaction, targetId: string) {
+    const tenant = await tx.tenants.findUnique({
+      where: { id: targetId },
+    });
+    if (!tenant) throw new NotFoundException('Tenant not found.');
+    const registration = await tx.tenant_registrations.findUnique({
+      where: { tenant_id: targetId },
+    });
+    if (tenant.status !== 'ACTIVE' || registration?.status !== 'ACTIVE')
+      throw new ConflictException('Tenant and registration must be ACTIVE.');
+    await tx.$queryRaw`SELECT "id" FROM "packages" WHERE "id" = ${registration.package_id}::uuid FOR SHARE`;
+    const pkg = await tx.packages.findUnique({
+      where: { id: registration.package_id },
+    });
+    if (!pkg) throw new ConflictException('Tenant package is missing.');
+    const count = await tx.users.count({
+      where: {
+        tenant_id: targetId,
+        status: { in: ['ACTIVE', 'INACTIVE'] },
+      },
+    });
+    if (count >= pkg.max_users)
+      throw new ConflictException('Tenant user limit reached.');
+  }
+
+  private async findRoleId(tx: Transaction, code: string) {
+    const role = await tx.roles.findUnique({ where: { code } });
+    if (!role) throw new ConflictException('Requested role is missing.');
+    return role.id;
+  }
+
+  private async checkActiveAdmin(
+    tx: Transaction,
+    tenantId: string,
+    role: string | undefined,
+    status: string,
+    id?: string,
+  ) {
+    if (role !== 'ADMIN' || status !== 'ACTIVE') return;
+    const existing = await tx.users.findFirst({
+      where: {
+        tenant_id: tenantId,
+        status: 'ACTIVE',
+        roles: { is: { code: 'ADMIN' } },
+        ...(id ? { id: { not: id } } : {}),
+      },
+      select: { id: true },
+    });
+    if (existing)
+      throw new ConflictException('Tenant already has an ACTIVE ADMIN.');
+  }
+
+  private async transaction<T>(
+    callback: (tx: Transaction) => Promise<T>,
+  ): Promise<T> {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        return await this.prisma.$transaction(async (tx) => {
-          const initial = id
-            ? await tx.users.findFirst({
-                where: { AND: [tenantUserScope, { id }] },
-                select: userSelect,
-              })
-            : null;
-          if (operation.kind !== 'create' && !initial)
-            throw new NotFoundException('User not found.');
-          const targetId =
-            operation.kind === 'create'
-              ? operation.tenant_id
-              : operation.kind === 'update'
-                ? (operation.data.tenant_id ?? initial!.tenant_id!)
-                : initial!.tenant_id!;
-          const tenantIds = [
-            ...new Set(
-              [initial?.tenant_id, targetId].filter((v): v is string => !!v),
-            ),
-          ].sort();
-          // Chung điểm tuần tự hóa với changePackage/activate; luôn khóa theo cùng thứ tự.
-          await tx.$queryRaw(
-            Prisma.sql`SELECT "id" FROM "tenant_registrations" WHERE "tenant_id" IN (${Prisma.join(tenantIds.map((v) => Prisma.sql`${v}::uuid`))}) ORDER BY "tenant_id" FOR UPDATE`,
-          );
-          await tx.$queryRaw(
-            Prisma.sql`SELECT "id" FROM "tenants" WHERE "id" IN (${Prisma.join(tenantIds.map((v) => Prisma.sql`${v}::uuid`))}) ORDER BY "id" FOR UPDATE`,
-          );
-          if (id)
-            await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${id}::uuid FOR UPDATE`;
-          const current = id
-            ? await tx.users.findFirst({
-                where: { AND: [tenantUserScope, { id }] },
-                select: userSelect,
-              })
-            : null;
-          if (id && !current) throw new NotFoundException('User not found.');
-          if (current && current.tenant_id !== initial!.tenant_id)
-            throw new StaleTenantLock();
-
-          const restore = operation.kind === 'restore';
-          if (
-            current &&
-            (restore
-              ? current.status !== 'DELETED'
-              : current.status === 'DELETED')
-          )
-            throw new ConflictException(
-              'User status does not allow this operation.',
-            );
-          const transfer = !!current && targetId !== current.tenant_id;
-          if (transfer && current.roles?.code === 'ADMIN')
-            throw new ConflictException('ADMIN cannot change tenant.');
-          const admission = operation.kind === 'create' || transfer || restore;
-          if (admission) {
-            const tenant = await tx.tenants.findUnique({
-              where: { id: targetId },
-            });
-            if (!tenant) throw new NotFoundException('Tenant not found.');
-            const registration = await tx.tenant_registrations.findUnique({
-              where: { tenant_id: targetId },
-            });
-            if (tenant.status !== 'ACTIVE' || registration?.status !== 'ACTIVE')
-              throw new ConflictException(
-                'Tenant and registration must be ACTIVE.',
-              );
-            await tx.$queryRaw`SELECT "id" FROM "packages" WHERE "id" = ${registration.package_id}::uuid FOR SHARE`;
-            const pkg = await tx.packages.findUnique({
-              where: { id: registration.package_id },
-            });
-            if (!pkg) throw new ConflictException('Tenant package is missing.');
-            const count = await tx.users.count({
-              where: {
-                tenant_id: targetId,
-                status: { in: ['ACTIVE', 'INACTIVE'] },
-              },
-            });
-            if (count >= pkg.max_users)
-              throw new ConflictException('Tenant user limit reached.');
-          }
-
-          const roleCode =
-            operation.kind === 'create'
-              ? operation.role
-              : operation.kind === 'update'
-                ? (operation.data.role ?? current!.roles?.code)
-                : current!.roles?.code;
-          const status =
-            operation.kind === 'create' || restore
-              ? 'ACTIVE'
-              : operation.kind === 'delete'
-                ? 'DELETED'
-                : operation.kind === 'status'
-                  ? operation.status
-                  : current!.status;
-          let roleId: string | undefined;
-          if (
-            operation.kind === 'create' ||
-            (operation.kind === 'update' && operation.data.role !== undefined)
-          ) {
-            const role = await tx.roles.findUnique({
-              where: { code: roleCode! },
-            });
-            if (!role)
-              throw new ConflictException('Requested role is missing.');
-            roleId = role.id;
-          }
-          if (roleCode === 'ADMIN' && status === 'ACTIVE') {
-            const existing = await tx.users.findFirst({
-              where: {
-                tenant_id: targetId,
-                status: 'ACTIVE',
-                roles: { is: { code: 'ADMIN' } },
-                ...(id ? { id: { not: id } } : {}),
-              },
-              select: { id: true },
-            });
-            if (existing)
-              throw new ConflictException(
-                'Tenant already has an ACTIVE ADMIN.',
-              );
-          }
-
-          if (operation.kind === 'create')
-            return tx.users.create({
-              data: {
-                name: operation.name,
-                email: operation.email,
-                password_hash: operation.password_hash,
-                tenant_id: targetId,
-                role_id: roleId!,
-                status: 'ACTIVE',
-              },
-              select: userSelect,
-            });
-          const data: Prisma.usersUncheckedUpdateInput = {
-            updated_at: new Date(),
-          };
-          if (operation.kind === 'update') {
-            const { role: _role, ...fields } = operation.data;
-            Object.assign(
-              data,
-              Object.fromEntries(
-                Object.entries(fields).filter(
-                  ([, value]) => value !== undefined,
-                ),
-              ),
-              roleId ? { role_id: roleId } : {},
-            );
-          } else if (operation.kind === 'password')
-            data.password_hash = operation.password_hash;
-          else data.status = status;
-          return tx.users.update({
-            where: { id: id! },
-            data,
-            select: userSelect,
-          });
-        });
+        return await this.prisma.$transaction(callback);
       } catch (error) {
         if (
           error instanceof StaleTenantLock ||

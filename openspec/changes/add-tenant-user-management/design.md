@@ -12,41 +12,70 @@ Xem proposal.md về mục đích và hai spec trong specs/ về hợp đồng. 
 
 ## Quyết định
 
+### Tenant cố định cho mọi role
+
+SUPERADMIN không được chuyển user sang tenant khác, áp dụng cho ADMIN, EDITOR và role null, kể cả tài khoản từng là ADMIN rồi được hạ xuống EDITOR. Quy tắc dựa trên quan hệ user–tenant cố định sau khi tạo, không dựa vào role hiện tại hoặc lịch sử role; không cần thêm cờ từng là ADMIN. Các thao tác cập nhật, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn/hàng loạt phải giữ tenant_id.
+
+Xóa hẳn endpoint PATCH /api/v1/users/:id khỏi controller và Swagger. Mọi request đến route này trả 404, không ghi dữ liệu hay dọn cache, bất kể body, role hoặc trạng thái. Form chi tiết chỉ xem, khóa mọi trường và không có nút lưu; form tạo vẫn cho nhập dữ liệu. Endpoint trạng thái và mật khẩu riêng vẫn được giữ.
+
 ### 1. Hợp đồng API và các mặc định kỹ thuật
 
-Tái sử dụng SuperadminAuthService.authorize trên mọi route; query tài khoản thực tế trước khi truy cập dữ liệu. Tất cả truy vấn user đều giới hạn tenant_id khác null và role không phải SUPERADMIN; tài khoản role null có tenant vẫn nằm trong phạm vi, và chỉ có thể được gán ADMIN/EDITOR khi sửa role.
+Tái sử dụng SuperadminAuthService.authorize trên mọi route; query tài khoản thực tế trước khi truy cập dữ liệu. Tất cả truy vấn user đều giới hạn tenant_id khác null và role không phải SUPERADMIN; tài khoản role null có tenant vẫn nằm trong phạm vi, và giữ nguyên role khi sửa tên.
 
 | Phương thức | Đường dẫn dưới /api/v1 | Nội dung |
 | --- | --- | --- |
 | POST | /users | name, email, password, tenant_id, role; mặc định ACTIVE |
 | GET | /users | page, limit, search, status, tenant_id, created_from/to, updated_from/to |
 | GET | /users/:id | Chi tiết, gồm user DELETED |
-| PATCH | /users/:id | Sửa một phần name, email, avatar_url, role, tenant_id |
+| PATCH | /users/:id | Đã xóa; request trả 404 |
 | PATCH | /users/:id/status | status ACTIVE hoặc INACTIVE |
 | DELETE | /users/:id | Xóa mềm |
+| POST | /users/bulk-delete | ids: mảng 1–100 UUID không trùng nhau; xóa mềm nguyên tử |
+| POST | /users/bulk-restore | ids: mảng 1–100 UUID không trùng nhau; khôi phục nguyên tử về ACTIVE |
 | POST | /users/:id/restore | DELETED về ACTIVE |
 | PATCH | /users/:id/password | newPassword |
 | GET | /tenants/active | limit, cursor; chỉ tenant ACTIVE |
 
-Các tên trường, PATCH sửa một phần, user tạo mới ACTIVE, độ dài mật khẩu 10–128 và ngày lọc theo Asia/Ho_Chi_Minh là mặc định thiết kế để hợp đồng đủ cụ thể; độ dài lấy từ validation auth hiện tại (mô tả Swagger auth có chỗ ghi 12 nhưng validator là 10). Không sửa validator auth trong change này. Không có bulk users vì chưa được yêu cầu.
+Các tên trường, user tạo mới ACTIVE, độ dài mật khẩu 10–128 và ngày lọc theo Asia/Ho_Chi_Minh là mặc định thiết kế để hợp đồng đủ cụ thể; độ dài lấy từ validation auth hiện tại (mô tả Swagger auth có chỗ ghi 12 nhưng validator là 10). Không sửa validator auth trong change này.
 
-DTO phải từ chối field lạ, UUID sai, body sửa rỗng và giá trị không hợp lệ; chuẩn hóa tên/email theo schema. avatar_url cho null để xóa; không tự thay email_verified_at. PUT thay toàn bộ được cân nhắc nhưng PATCH phù hợp yêu cầu sửa thông tin khi cần. Response map rõ các trường công khai, tuyệt đối không serialize nguyên hàng có password_hash. 400 cho sai input; 404 cho tài nguyên không tồn tại/ngoài phạm vi; 409 cho trùng email, trạng thái, hạn mức hoặc ADMIN xung đột.
+DTO tạo user phải từ chối field lạ và UUID sai, chuẩn hóa tên/email theo schema. Không công bố endpoint cập nhật thông tin user. Response chỉ map trường công khai, không serialize password_hash. 400 cho sai input tại các endpoint còn lại; 404 cho route đã xóa hoặc tài nguyên không tồn tại/ngoài phạm vi; 409 cho trùng email, trạng thái, hạn mức hoặc ADMIN xung đột.
+
+Body POST /api/v1/users đối chiếu với user-form-dialog.tsx và createPayload: bắt buộc name, email, password, tenant_id, role ADMIN/EDITOR. confirmPassword chỉ dùng tại giao diện, không thuộc body API. Trim name, trim và hạ chữ email, mật khẩu giữ nguyên với độ dài 10–128 ký tự. Ví dụ: { "name": "Nguyễn Văn An", "email": "an@example.com", "password": "MatKhauMau123!", "tenant_id": "550e8400-e29b-41d4-a716-446655440000", "role": "EDITOR" }.
+
+Theo quyết định mới, không còn PATCH /api/v1/users/:id. Frontend bỏ lời gọi service cập nhật, khóa toàn bộ trường của user hiện hữu và chỉ hiển thị chi tiết. Tạo user, đổi trạng thái, đặt mật khẩu, xóa và khôi phục giữ endpoint riêng.
 
 ### 2. Ràng buộc và xử lý đồng thời
 
-Dùng transaction cho từng thao tác ghi user. Với tenant liên quan, khóa hàng đăng ký bằng SELECT FOR UPDATE theo thứ tự tenant_id cố định, tiếp đến khóa hàng tenant theo cùng thứ tự, rồi đọc lại/khóa user trước khi quyết định. Khi chuyển tenant, lấy đủ hai tenant nguồn/đích; nếu đọc lại thấy user đã đổi tenant so với lần xác định ban đầu thì rollback và thử lại có giới hạn, không tiếp tục với tập khóa thiếu. Mọi route sửa user dùng cùng thứ tự khóa để tránh deadlock. Hash mật khẩu trước khi giữ khóa.
+Dùng transaction cho từng thao tác ghi user. Với tenant liên quan, khóa hàng đăng ký bằng SELECT FOR UPDATE theo thứ tự tenant_id cố định, tiếp đến khóa hàng tenant theo cùng thứ tự, rồi đọc lại/khóa user trước khi quyết định. Nếu tenant đọc lại khác tập khóa ban đầu thì rollback và retry hữu hạn; module không cung cấp thao tác chuyển tenant. Mọi route sửa user dùng cùng thứ tự khóa để tránh deadlock. Hash mật khẩu trước khi giữ khóa.
 
 Khóa đăng ký dùng chung điểm tuần tự hóa với changePackage hiện có: sau khi có khóa mới đọc package_id và max_users, kiểm tra trạng thái tenant/đăng ký, đếm user và ghi. Đọc gói trong transaction; nếu cần khóa hàng packages thì lấy sau tenant/user theo thứ tự cố định. Cách này tốt hơn chỉ count trước transaction hoặc chỉ khóa user, vì hai request tạo user chưa có cùng hàng user để khóa. Khóa tenant khiến đổi status tenant phải chờ thao tác tiếp nhận hoàn tất. Không giữ khóa qua cuộc gọi Redis.
 
-Số user được tính là count tenant_id với status IN (ACTIVE, INACTIVE), không phụ thuộc role. Tạo/khôi phục/chuyển khác tenant tăng một suất; cùng tenant không tăng. Đổi ACTIVE/INACTIVE, sửa role/thông tin không bị chặn chỉ vì đang quá hạn mức, bởi không tăng số lượng. Các điều kiện tenant ACTIVE/đăng ký ACTIVE chỉ áp dụng cho ba thao tác tiếp nhận đã chốt; không tự mở rộng sang sửa tên hay đổi trạng thái user hiện có.
+Số user được tính là count tenant_id với status IN (ACTIVE, INACTIVE), không phụ thuộc role. Tạo/khôi phục tăng một suất. Đổi ACTIVE/INACTIVE không bị chặn chỉ vì đang quá hạn mức, bởi không tăng số lượng. Các điều kiện tenant ACTIVE/đăng ký ACTIVE chỉ áp dụng cho hai thao tác tiếp nhận đã chốt; không tự mở rộng sang đổi trạng thái user hiện có.
 
-Kiểm tra ADMIN ACTIVE loại chính ID user đang sửa. Chặn chuyển nếu role đọc lại trước sửa là ADMIN, kể cả body đồng thời hạ role. User không phải ADMIN có thể đổi tenant và role trong cùng PATCH; kiểm tra ADMIN ACTIVE ở tenant đích theo trạng thái cuối cùng. Mọi lỗi rollback toàn bộ, không thay tenant trước rồi sửa role sau.
+Kiểm tra ADMIN ACTIVE khi tạo, kích hoạt và khôi phục. Không cung cấp PATCH sửa tên, role hoặc tenant. Mọi lỗi rollback toàn bộ.
 
 Bổ sung unique index có điều kiện trên users(tenant_id) cho status ACTIVE và role_id của ADMIN. Vì role_id được sinh khác nhau giữa môi trường, migration tra roles.code='ADMIN' rồi dùng UUID thực tế để tạo predicate; không hard-code UUID từ máy phát triển và không thêm cột role trùng lặp. Nếu thiếu role ADMIN hoặc đã có nhiều ADMIN ACTIVE cùng tenant, migration dừng với thông tin định danh cần xử lý, không tự hạ role/trạng thái. Hiện không có API sửa/xóa danh mục role; UUID ADMIN là tham chiếu ổn định. Index bảo vệ cả đường tạo ADMIN từ kích hoạt tenant; map lỗi unique tương ứng về 409.
 
 Luồng kích hoạt đăng ký hiện có khóa đăng ký trước tạo ADMIN; giữ thứ tự này, kiểm tra tương thích index mới và rollback khi xung đột. Không thêm đường bỏ qua hạn mức. Hạ Pro tự động chưa triển khai: phối hợp khi change đó được áp dụng, giữ ngoại lệ cho phép tồn tại user vượt Free sau hạ tự động; module mới vẫn chặn thao tác tăng user khi tenant đã đầy. Không sửa artifact của change đó.
 
+### 2.1. Xóa mềm hàng loạt
+
+POST /api/v1/users/bulk-delete dùng cùng phân quyền SUPERADMIN và phạm vi tenant user như xóa đơn. Body chỉ nhận ids là mảng 1–100 UUID không trùng nhau; thiếu ids, sai kiểu, mảng rỗng, quá 100 phần tử, UUID sai, ID trùng hoặc field lạ trả 400 trước khi ghi. Không tự loại ID trùng hoặc chia nhỏ request để vượt giới hạn.
+
+Xử lý toàn bộ batch trong một transaction, kể cả khi user thuộc nhiều tenant. Xác định đầy đủ tenant liên quan rồi khóa các hàng đăng ký theo tenant_id, các hàng tenant theo tenant_id và cuối cùng các hàng user theo id, cùng thứ tự khóa của thao tác đơn. Đọc lại phạm vi, tenant và trạng thái sau khóa; nếu user đổi tenant khiến tập khóa thiếu thì rollback và retry hữu hạn theo cơ chế hiện có. Kiểm tra đủ mọi ID trước khi ghi: có ID không tồn tại hoặc ngoài phạm vi trả 404; khi mọi ID trong phạm vi nhưng có user DELETED thì trả 409. Mọi lỗi rollback toàn bộ batch.
+
+User ACTIVE hoặc INACTIVE, kể cả ADMIN, được chuyển sang DELETED và cập nhật updated_at, giữ nguyên tenant, role và dữ liệu liên kết. Xóa không tăng suất nên không yêu cầu tenant/đăng ký ACTIVE hoặc còn hạn mức. Thành công trả 200 với envelope hiện có, data { deletedCount: N }, trong đó N bằng số ID gửi lên; không trả dữ liệu nhạy cảm. Sau commit, dọn auth:identity:<userId> cho từng user; lỗi Redis được xử lý theo chính sách TTL hiện có, không báo database rollback và vẫn tiếp tục dọn cache các user còn lại.
+
+### 2.2. Khôi phục hàng loạt về ACTIVE
+
+POST /api/v1/users/bulk-restore dùng body ids và validation 1–100 UUID không trùng (chuẩn hóa chữ thường) như bulk-delete; chỉ SUPERADMIN được gọi. Dùng chung hàm khóa batch theo thứ tự đăng ký/tenant/user, đọc lại phạm vi và tenant sau khóa, retry hữu hạn. Thiếu user hoặc ngoài phạm vi trả 404 trước kiểm tra trạng thái; mọi user phải DELETED, nếu không trả 409.
+
+Trong cùng transaction, kiểm tra điều kiện tiếp nhận và ADMIN ACTIVE rồi cập nhật từng user về ACTIVE với updated_at mới, giữ tenant/role và liên kết. Các lần kiểm tra sau thấy các user vừa được khôi phục trong transaction, nên hạn mức gồm toàn bộ batch và hai ADMIN DELETED cùng tenant không thể cùng trở thành ACTIVE. Nếu tenant/đăng ký/gói không đủ điều kiện, hết suất, xung đột ADMIN hoặc lỗi ghi ở bất kỳ user nào thì rollback cả batch. Không gọi restore đơn nhiều lần với transaction riêng. Unique index ADMIN vẫn là lớp bảo vệ cuối, lỗi unique trả 409.
+
+Thành công trả 200 với envelope data { restoredCount: N }; dọn cache identity mọi ID sau commit, tiếp tục khi Redis lỗi và giữ giới hạn TTL 60 giây hiện có. Các lỗi nội bộ không chứa thông tin ghi dữ liệu trong response/log.
+
 ### 3. Danh sách user và ngày lọc
+
 
 Dùng cùng where cho items/count; search là OR name/email contains không phân biệt hoa thường, kết hợp AND với status, tenant và các khoảng ngày. Mặc định loại DELETED. Dùng orderBy created_at desc, id desc và phân trang offset giống module tenants.
 
@@ -64,7 +93,7 @@ Không cache endpoint cursor ban đầu để lọc ACTIVE theo trạng thái hi
 
 Đặt mật khẩu trực tiếp bằng argon2 như auth; không cần mật khẩu cũ, không trả mật khẩu, không lưu vào log, không đổi status. DELETED phải khôi phục trước khi sửa mật khẩu. Không sửa cơ chế reset token/email hiện tại và không thêm cưỡng bức đăng xuất mọi session; mật khẩu mới tác động lần đăng nhập tiếp theo, session hiện hữu tiếp tục theo chính sách hiện tại. Đây là giới hạn vận hành cần nêu trong tài liệu API.
 
-Sau thay đổi name/email/avatar/role/tenant/status hoặc khôi phục, xóa auth:identity:<userId> sau commit để lần /me kế tiếp đọc lại dữ liệu. Không tạo cache danh sách user mới. Lỗi Redis sau commit không được báo như thể database đã rollback: ghi nhận lỗi không chứa thông tin nhạy cảm và cho cache cũ hết hạn tối đa 60 giây theo chính sách hiện tại; việc ghi user vẫn thành công. Không hứa thu hồi tức thời các session hoặc request đã đang chạy.
+Sau thay đổi name/status, xóa mềm hoặc khôi phục, xóa auth:identity:<userId> sau commit để lần /me kế tiếp đọc lại dữ liệu. Không tạo cache danh sách user mới. Lỗi Redis sau commit không được báo như thể database đã rollback: ghi nhận lỗi không chứa thông tin nhạy cảm và cho cache cũ hết hạn tối đa 60 giây theo chính sách hiện tại; việc ghi user vẫn thành công. Không hứa thu hồi tức thời các session hoặc request đã đang chạy.
 
 ## Rủi ro / Đánh đổi
 

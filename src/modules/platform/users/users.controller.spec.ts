@@ -5,6 +5,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { verify } from 'argon2';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
+import { randomUUID } from 'node:crypto';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { SuccessResponseInterceptor } from '../../../common/response/success-response.interceptor.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
@@ -32,7 +33,18 @@ const row = () => ({
 
 describe('Users HTTP contract (mock repository; no database)', () => {
   let app: INestApplication;
-  const repository = { list: vi.fn(), findById: vi.fn(), write: vi.fn() };
+  const repository = {
+    list: vi.fn(),
+    findById: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    setStatus: vi.fn(),
+    delete: vi.fn(),
+    bulkDelete: vi.fn(),
+    bulkRestore: vi.fn(),
+    restore: vi.fn(),
+    updatePassword: vi.fn(),
+  };
   const identity = vi.fn();
   const del = vi.fn();
   const api = () => request(app.getHttpServer());
@@ -84,7 +96,15 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     });
     repository.list.mockResolvedValue([[row()], 1]);
     repository.findById.mockResolvedValue(row());
-    repository.write.mockResolvedValue(row());
+    for (const method of [
+      repository.create,
+      repository.update,
+      repository.setStatus,
+      repository.delete,
+      repository.restore,
+      repository.updatePassword,
+    ])
+      method.mockResolvedValue(row());
     del.mockResolvedValue(1);
   });
 
@@ -93,11 +113,18 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       () => api().get('/api/v1/users'),
       () => api().get(`/api/v1/users/${id}`),
       () => api().post('/api/v1/users').send(create),
-      () => api().patch(`/api/v1/users/${id}`).send({ name: 'New' }),
       () =>
         api().patch(`/api/v1/users/${id}/status`).send({ status: 'INACTIVE' }),
       () => api().delete(`/api/v1/users/${id}`),
+      () =>
+        api()
+          .post('/api/v1/users/bulk-delete')
+          .send({ ids: [id] }),
       () => api().post(`/api/v1/users/${id}/restore`),
+      () =>
+        api()
+          .post('/api/v1/users/bulk-restore')
+          .send({ ids: [id] }),
       () =>
         api()
           .patch(`/api/v1/users/${id}/password`)
@@ -121,7 +148,15 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       for (const call of calls)
         await call().set('x-session', 'yes').expect(403);
     }
-    expect(repository.write).not.toHaveBeenCalled();
+    for (const method of [
+      repository.create,
+      repository.update,
+      repository.setStatus,
+      repository.delete,
+      repository.restore,
+      repository.updatePassword,
+    ])
+      expect(method).not.toHaveBeenCalled();
   });
 
   it('returns safe details including DELETED and 404 for missing/out-of-scope users', async () => {
@@ -222,9 +257,8 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .set('x-session', 'yes')
       .send(create)
       .expect(201);
-    const op = repository.write.mock.calls[0][0];
+    const op = repository.create.mock.calls[0][0];
     expect(op).toMatchObject({
-      kind: 'create',
       name: 'An',
       email: 'an@example.com',
       tenant_id: tenant,
@@ -249,7 +283,15 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .set('x-session', 'yes')
       .send({ ...create, ...change })
       .expect(400);
-    expect(repository.write).not.toHaveBeenCalled();
+    for (const method of [
+      repository.create,
+      repository.update,
+      repository.setStatus,
+      repository.delete,
+      repository.restore,
+      repository.updatePassword,
+    ])
+      expect(method).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -261,34 +303,22 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     { status: 'ACTIVE' },
     { password: 'new-password' },
     { email_verified_at: '2026-01-01' },
-  ])('rejects empty or forbidden PATCH %j', async (body) => {
+  ])('returns 404 for the removed PATCH route with body %j', async (body) => {
     await api()
       .patch(`/api/v1/users/${id}`)
       .set('x-session', 'yes')
       .send(body)
-      .expect(400);
-    expect(repository.write).not.toHaveBeenCalled();
-  });
-
-  it('preserves omitted fields and permits clearing the avatar or changing tenant and role', async () => {
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .set('x-session', 'yes')
-      .send({ avatar_url: null })
-      .expect(200);
-    expect(repository.write).toHaveBeenLastCalledWith(
-      { kind: 'update', data: { avatar_url: null } },
-      id,
-    );
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .set('x-session', 'yes')
-      .send({ tenant_id: target, role: 'ADMIN' })
-      .expect(200);
-    expect(repository.write).toHaveBeenLastCalledWith(
-      { kind: 'update', data: { tenant_id: target, role: 'ADMIN' } },
-      id,
-    );
+      .expect(404);
+    for (const method of [
+      repository.create,
+      repository.update,
+      repository.setStatus,
+      repository.delete,
+      repository.restore,
+      repository.updatePassword,
+    ])
+      expect(method).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -298,7 +328,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       'Tenant already has an ACTIVE ADMIN.',
     ],
   ])('maps unique conflict %s to 409', async (targetName, message) => {
-    repository.write.mockRejectedValue(
+    repository.create.mockRejectedValue(
       new Prisma.PrismaClientKnownRequestError('unique', {
         code: 'P2002',
         clientVersion: '7',
@@ -306,9 +336,9 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       }),
     );
     const result = await api()
-      .patch(`/api/v1/users/${id}`)
+      .post('/api/v1/users')
       .set('x-session', 'yes')
-      .send({ name: 'New' })
+      .send(create)
       .expect(409);
     expect(result.body.message).toBe(message);
     expect(del).not.toHaveBeenCalled();
@@ -321,12 +351,12 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     del.mockRejectedValue(new Error('sensitive redis details'));
     try {
       await api()
-        .patch(`/api/v1/users/${id}`)
-        .set('x-session', 'yes')
-        .send({ name: 'New' })
-        .expect(200);
+        .post('/api/v1/users')
+      .set('x-session', 'yes')
+      .send(create)
+        .expect(201);
       expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
-      expect(repository.write.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(repository.create.mock.invocationCallOrder[0]).toBeLessThan(
         del.mock.invocationCallOrder[0],
       );
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('60 seconds'));
@@ -337,7 +367,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
   });
 
   it('does not expose or log database write arguments on unexpected failure', async () => {
-    repository.write.mockRejectedValue(
+    repository.updatePassword.mockRejectedValue(
       new Error('password_hash=private-hash newPassword=private-password'),
     );
     const errorLog = vi
@@ -367,16 +397,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .set('x-session', 'yes')
       .send(create)
       .expect(201);
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .set('x-session', 'yes')
-      .send({ role: 'ADMIN' })
-      .expect(200);
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .set('x-session', 'yes')
-      .send({ role: 'EDITOR', tenant_id: target })
-      .expect(200);
+
     await api()
       .patch(`/api/v1/users/${id}/status`)
       .set('x-session', 'yes')
@@ -396,10 +417,10 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .send({ newPassword: 'new-password' })
       .expect(200);
     expect(response.body.data).toEqual({ success: true });
-    const saved = repository.write.mock.lastCall?.[0];
-    expect(await verify(saved.password_hash, 'new-password')).toBe(true);
-    expect(await verify(saved.password_hash, create.password)).toBe(false);
-    expect(del).toHaveBeenCalledTimes(6);
+    const saved = repository.updatePassword.mock.lastCall?.[1];
+    expect(await verify(saved, 'new-password')).toBe(true);
+    expect(await verify(saved, create.password)).toBe(false);
+    expect(del).toHaveBeenCalledTimes(4);
     await api()
       .patch(`/api/v1/users/${id}/status`)
       .set('x-session', 'yes')
@@ -418,6 +439,148 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     },
   );
 
+  it.each([
+    {},
+    { ids: null },
+    { ids: id },
+    { ids: [] },
+    { ids: ['invalid'] },
+    { ids: [tenant, tenant.toUpperCase()] },
+    { ids: [id], other: true },
+    { ids: Array.from({ length: 101 }, () => randomUUID()) },
+  ])('rejects invalid bulk body %j', async (body) => {
+    await api()
+      .post('/api/v1/users/bulk-delete')
+      .set('x-session', 'yes')
+      .send(body)
+      .expect(400);
+    expect(repository.bulkDelete).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 100])(
+    'deletes %i users and clears identity caches after commit',
+    async (count) => {
+      const ids = Array.from({ length: count }, () => randomUUID());
+      repository.bulkDelete.mockImplementation(async () => {
+        expect(del).not.toHaveBeenCalled();
+        return { deletedCount: count };
+      });
+      const result = await api()
+        .post('/api/v1/users/bulk-delete')
+        .set('x-session', 'yes')
+        .send({ ids })
+        .expect(200);
+      expect(result.body.data).toEqual({ deletedCount: count });
+      expect(result.body.success).toBe(true);
+      expect(del).toHaveBeenCalledTimes(count);
+      for (const id of ids)
+        expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
+    },
+  );
+
+  it('continues cache cleanup after Redis failure', async () => {
+    const warn = vi
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    repository.bulkDelete.mockResolvedValue({ deletedCount: 2 });
+    del.mockRejectedValueOnce(new Error('redis unavailable'));
+    await api()
+      .post('/api/v1/users/bulk-delete')
+      .set('x-session', 'yes')
+      .send({ ids: [id, target] })
+      .expect(200);
+    expect(del).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('hides internal bulk write errors and does not clear caches', async () => {
+    repository.bulkDelete.mockRejectedValue(
+      new Error('private-write-arguments'),
+    );
+    const result = await api()
+      .post('/api/v1/users/bulk-delete')
+      .set('x-session', 'yes')
+      .send({ ids: [id] })
+      .expect(500);
+    expect(JSON.stringify(result.body)).not.toContain(
+      'private-write-arguments',
+    );
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {},
+    { ids: null },
+    { ids: id },
+    { ids: [] },
+    { ids: ['invalid'] },
+    { ids: [tenant, tenant.toUpperCase()] },
+    { ids: [id], other: true },
+    { ids: Array.from({ length: 101 }, () => randomUUID()) },
+  ])('rejects invalid bulk body %j', async (body) => {
+    await api()
+      .post('/api/v1/users/bulk-restore')
+      .set('x-session', 'yes')
+      .send(body)
+      .expect(400);
+    expect(repository.bulkRestore).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 100])(
+    'restores %i users and clears identity caches after commit',
+    async (count) => {
+      const ids = Array.from({ length: count }, () => randomUUID());
+      repository.bulkRestore.mockImplementation(async () => {
+        expect(del).not.toHaveBeenCalled();
+        return { restoredCount: count };
+      });
+      const result = await api()
+        .post('/api/v1/users/bulk-restore')
+        .set('x-session', 'yes')
+        .send({ ids })
+        .expect(200);
+      expect(result.body.data).toEqual({ restoredCount: count });
+      expect(result.body.success).toBe(true);
+      expect(del).toHaveBeenCalledTimes(count);
+      for (const id of ids)
+        expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
+    },
+  );
+
+  it('continues cache cleanup after Redis failure', async () => {
+    const warn = vi
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    repository.bulkRestore.mockResolvedValue({ restoredCount: 2 });
+    del.mockRejectedValueOnce(new Error('redis unavailable'));
+    await api()
+      .post('/api/v1/users/bulk-restore')
+      .set('x-session', 'yes')
+      .send({ ids: [id, target] })
+      .expect(200);
+    expect(del).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('hides internal bulk write errors and does not clear caches', async () => {
+    repository.bulkRestore.mockRejectedValue(
+      new Error('private-write-arguments'),
+    );
+    const result = await api()
+      .post('/api/v1/users/bulk-restore')
+      .set('x-session', 'yes')
+      .send({ ids: [id] })
+      .expect(500);
+    expect(JSON.stringify(result.body)).not.toContain(
+      'private-write-arguments',
+    );
+    expect(del).not.toHaveBeenCalled();
+  });
+
   it('documents all routes, query fields, errors and safe response examples', () => {
     const doc = SwaggerModule.createDocument(
       app,
@@ -426,7 +589,8 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     const paths = Object.entries(doc.paths).filter(([path]) =>
       path.startsWith('/api/v1/users'),
     );
-    expect(paths).toHaveLength(5);
+    expect(paths).toHaveLength(7);
+    expect(doc.paths['/api/v1/users/{id}']?.patch).toBeUndefined();
     expect(doc.paths['/api/v1/users']?.post?.responses['201']).toBeDefined();
     for (const [, path] of paths)
       for (const op of Object.values(path ?? {})) {

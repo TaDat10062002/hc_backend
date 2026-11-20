@@ -12,6 +12,8 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import {
+  BulkDeleteUsersDto,
+  BulkRestoreUsersDto,
   CreateUserDto,
   ListUsersQueryDto,
   UpdateUserDto,
@@ -99,13 +101,13 @@ export class UsersService {
     return this.detail(row);
   }
 
-  private async write(
-    operation: Parameters<UsersRepository['write']>[0],
-    id?: string,
+  private async save(
+    action: () => Promise<UserRow>,
+    invalidateIdentity = true,
   ) {
     let row: UserRow;
     try {
-      row = await this.repository.write(operation, id);
+      row = await action();
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -123,7 +125,7 @@ export class UsersService {
       // Do not pass them to the application's logging exception filter.
       throw new InternalServerErrorException('Unable to save user.');
     }
-    if (operation.kind !== 'password') {
+    if (invalidateIdentity) {
       try {
         await this.redis.client.del(`auth:identity:${row.id}`);
       } catch {
@@ -137,38 +139,88 @@ export class UsersService {
 
   async create(userId: string | undefined, dto: CreateUserDto) {
     await this.auth.authorize(userId, 'users');
-    return this.write({
-      kind: 'create',
-      name: dto.name,
-      email: dto.email,
-      tenant_id: dto.tenant_id,
-      role: dto.role,
-      password_hash: await hash(dto.password),
-    });
+    const passwordHash = await hash(dto.password);
+    return this.save(() =>
+      this.repository.create({
+        name: dto.name,
+        email: dto.email,
+        tenant_id: dto.tenant_id,
+        role: dto.role,
+        password_hash: passwordHash,
+      }),
+    );
   }
+
   async update(userId: string | undefined, id: string, dto: UpdateUserDto) {
     await this.auth.authorize(userId, 'users');
     if (!Object.values(dto).some((v) => v !== undefined))
       throw new BadRequestException('Update body must not be empty.');
-    return this.write({ kind: 'update', data: dto }, id);
+    return this.save(() => this.repository.update(id, dto));
   }
   async setStatus(userId: string | undefined, id: string, dto: UserStatusDto) {
     await this.auth.authorize(userId, 'users');
-    return this.write({ kind: 'status', status: dto.status }, id);
+    return this.save(() => this.repository.setStatus(id, dto.status));
   }
   async delete(userId: string | undefined, id: string) {
     await this.auth.authorize(userId, 'users');
-    return this.write({ kind: 'delete' }, id);
+    return this.save(() => this.repository.delete(id));
   }
+  async bulkDelete(userId: string | undefined, dto: BulkDeleteUsersDto) {
+    await this.auth.authorize(userId, 'users');
+    let result: { deletedCount: number };
+    try {
+      result = await this.repository.bulkDelete(dto.ids);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException('Unable to delete users.');
+    }
+    for (const id of dto.ids) {
+      try {
+        await this.redis.client.del(`auth:identity:${id}`);
+      } catch {
+        this.logger.warn(
+          'Users deleted; identity cache invalidation failed. Cached identity expires within 60 seconds.',
+        );
+      }
+    }
+    return result;
+  }
+  async bulkRestore(userId: string | undefined, dto: BulkRestoreUsersDto) {
+    await this.auth.authorize(userId, 'users');
+    let result: { restoredCount: number };
+    try {
+      result = await this.repository.bulkRestore(dto.ids);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      )
+        throw new ConflictException('Tenant already has an ACTIVE ADMIN.');
+      throw new InternalServerErrorException('Unable to restore users.');
+    }
+    for (const id of dto.ids) {
+      try {
+        await this.redis.client.del(`auth:identity:${id}`);
+      } catch {
+        this.logger.warn(
+          'Users restored; identity cache invalidation failed. Cached identity expires within 60 seconds.',
+        );
+      }
+    }
+    return result;
+  }
+
   async restore(userId: string | undefined, id: string) {
     await this.auth.authorize(userId, 'users');
-    return this.write({ kind: 'restore' }, id);
+    return this.save(() => this.repository.restore(id));
   }
   async password(userId: string | undefined, id: string, dto: UserPasswordDto) {
     await this.auth.authorize(userId, 'users');
-    await this.write(
-      { kind: 'password', password_hash: await hash(dto.newPassword) },
-      id,
+    const passwordHash = await hash(dto.newPassword);
+    await this.save(
+      () => this.repository.updatePassword(id, passwordHash),
+      false,
     );
     return { success: true };
   }

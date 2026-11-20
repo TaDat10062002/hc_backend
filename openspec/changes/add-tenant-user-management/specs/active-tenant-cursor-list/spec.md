@@ -51,7 +51,7 @@ limit MUST là số nguyên từ 1 đến 100. Cursor MUST được kiểm tra c
 - **THEN** API trả 400 với thông báo tham số không hợp lệ
 
 ### Requirement: Danh sách ACTIVE không bảo đảm điều kiện gói
-API MUST chỉ lọc trạng thái tenant, không loại tenant ACTIVE vì thiếu đăng ký hoặc đăng ký PENDING. Tenant được trả về trong danh sách MUST vẫn chịu kiểm tra đăng ký gói và hạn mức tại API tạo, chuyển hoặc khôi phục user.
+API MUST chỉ lọc trạng thái tenant, không loại tenant ACTIVE vì thiếu đăng ký hoặc đăng ký PENDING. Tenant được trả về trong danh sách MUST vẫn chịu kiểm tra đăng ký gói và hạn mức tại API tạo hoặc khôi phục user.
 
 #### Scenario: Tenant ACTIVE chưa có gói ACTIVE
 - **WHEN** API danh sách trả tenant ACTIVE có đăng ký PENDING và API tạo user nhận tenant_id đó

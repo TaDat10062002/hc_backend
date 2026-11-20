@@ -177,30 +177,13 @@ describe('Tenant user API lifecycle without database', () => {
     expect(stored.size).toBe(0);
     const first = await create('an@example.com').expect(201);
     const id = first.body.data.id;
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .send({ role: 'ADMIN' })
-      .expect(200);
-    await create('second-admin@example.com', source, 'ADMIN').expect(409);
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .send({ role: 'EDITOR', tenant_id: destination })
-      .expect(409);
-    expect(stored.get(id)).toMatchObject({
-      tenant_id: source,
-      role_id: 'admin-role',
-    });
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .send({ role: 'EDITOR' })
-      .expect(200);
-    await api()
-      .patch(`/api/v1/users/${id}`)
-      .send({ tenant_id: destination })
-      .expect(200);
+    for (const body of [{ name: 'Changed' }, { role: 'ADMIN' }, { role: 'EDITOR', tenant_id: destination }, { tenant_id: destination }]) {
+      await api().patch(`/api/v1/users/${id}`).send(body).expect(404);
+    }
+    expect(stored.get(id)).toMatchObject({ tenant_id: source, role_id: 'editor-role' });
     const admin = await create(
       'admin@example.com',
-      destination,
+      source,
       'ADMIN',
     ).expect(201);
     await api()
@@ -208,7 +191,7 @@ describe('Tenant user API lifecycle without database', () => {
       .send({ status: 'INACTIVE' })
       .expect(200);
     maxUsers = 2;
-    await create('over-limit@example.com', destination).expect(409); // Includes INACTIVE + ADMIN.
+    await create('over-limit@example.com', source).expect(409); // Includes INACTIVE + ADMIN.
     await api()
       .patch(`/api/v1/users/${id}/password`)
       .send({ newPassword: 'changed-password' })
@@ -233,7 +216,7 @@ describe('Tenant user API lifecycle without database', () => {
       .post(`/api/v1/users/${id}/restore`)
       .expect(200);
     expect(restored.body.data).toMatchObject({
-      tenant_id: destination,
+      tenant_id: source,
       role: 'EDITOR',
       status: 'ACTIVE',
     });

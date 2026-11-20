@@ -6,6 +6,42 @@ import {
   userSelect,
 } from './users.repository.js';
 
+import type { UpdateUserDto } from './dto/user.dto.js';
+type UserWrite =
+  | {
+      kind: 'create';
+      name: string;
+      email: string;
+      tenant_id: string;
+      role: 'ADMIN' | 'EDITOR';
+      password_hash: string;
+    }
+  | { kind: 'update'; data: UpdateUserDto }
+  | { kind: 'status'; status: 'ACTIVE' | 'INACTIVE' }
+  | { kind: 'delete' }
+  | { kind: 'restore' }
+  | { kind: 'password'; password_hash: string };
+
+function perform(
+  repository: UsersRepository,
+  operation: UserWrite,
+  id?: string,
+) {
+  switch (operation.kind) {
+    case 'create':
+      return repository.create(operation);
+    case 'update':
+      return repository.update(id!, operation.data);
+    case 'status':
+      return repository.setStatus(id!, operation.status);
+    case 'delete':
+      return repository.delete(id!);
+    case 'restore':
+      return repository.restore(id!);
+    case 'password':
+      return repository.updatePassword(id!, operation.password_hash);
+  }
+}
 const id = '11111111-1111-4111-8111-111111111111';
 const tenant = '22222222-2222-4222-8222-222222222222';
 const target = '33333333-3333-4333-8333-333333333333';
@@ -105,27 +141,8 @@ describe('UsersRepository (mock transactions; no database)', () => {
     expect(args.where.AND).toEqual([tenantUserScope, filter]);
   });
 
-  it('locks registration, tenants, user, then package before admission checks and write', async () => {
-    await repository.write({ kind: 'update', data: { tenant_id: target } }, id);
-    const sql = tx.$queryRaw.mock.calls.map(([s]) => s.text ?? s.join('?'));
-    expect(sql[0]).toContain('tenant_registrations');
-    expect(sql[1]).toContain('tenants');
-    expect(sql[2]).toContain('users');
-    expect(sql[3]).toContain('packages');
-    expect(tx.$queryRaw.mock.calls[0][0].values).toEqual([tenant, target]);
-    expect(tx.users.count).toHaveBeenCalledWith({
-      where: { tenant_id: target, status: { in: ['ACTIVE', 'INACTIVE'] } },
-    });
-    expect(tx.$queryRaw.mock.invocationCallOrder[3]).toBeLessThan(
-      tx.users.count.mock.invocationCallOrder[0],
-    );
-    expect(tx.users.count.mock.invocationCallOrder[0]).toBeLessThan(
-      tx.users.update.mock.invocationCallOrder[0],
-    );
-  });
-
   it('creates with one remaining slot, role lookup and only a hash in persisted data', async () => {
-    await repository.write(create);
+    await perform(repository, create);
     expect(tx.users.create).toHaveBeenCalledWith({
       data: {
         name: 'An',
@@ -139,7 +156,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
     });
   });
 
-  it.each(['create', 'transfer', 'restore'] as const)(
+  it.each(['create', 'restore'] as const)(
     'rejects %s into a full or over-limit tenant without writing',
     async (kind) => {
       if (kind === 'restore') current!.status = 'DELETED';
@@ -148,11 +165,9 @@ describe('UsersRepository (mock transactions; no database)', () => {
         const op =
           kind === 'create'
             ? create
-            : kind === 'transfer'
-              ? { kind: 'update' as const, data: { tenant_id: target } }
-              : { kind: 'restore' as const };
+            : { kind: 'restore' as const };
         await expect(
-          repository.write(op, kind === 'create' ? undefined : id),
+          perform(repository, op, kind === 'create' ? undefined : id),
         ).rejects.toThrow('limit');
       }
       expect(tx.users.create).not.toHaveBeenCalled();
@@ -179,58 +194,43 @@ describe('UsersRepository (mock transactions; no database)', () => {
         package_id: pkg,
       });
     if (state === 'no-package') tx.packages.findUnique.mockResolvedValue(null);
-    await expect(repository.write(create)).rejects.toThrow();
+    await expect(perform(repository, create)).rejects.toThrow();
     expect(tx.users.create).not.toHaveBeenCalled();
   });
 
-  it.each(['ACTIVE', 'INACTIVE'])(
-    'moves an EDITOR %s and checks ADMIN conflicts in the destination when promoted',
-    async (status) => {
-      current!.status = status;
-      await repository.write(
-        { kind: 'update', data: { tenant_id: target, role: 'ADMIN' } },
-        id,
-      );
-      expect(tx.users.update.mock.calls[0][0].data).toMatchObject({
-        tenant_id: target,
-        role_id: 'role-admin',
-      });
-      if (status === 'ACTIVE')
-        expect(tx.users.findFirst).toHaveBeenLastCalledWith({
-          where: {
-            tenant_id: target,
-            status: 'ACTIVE',
-            roles: { is: { code: 'ADMIN' } },
-            id: { not: id },
-          },
-          select: { id: true },
-        });
-    },
-  );
+  it.each(['ADMIN', 'EDITOR', null])('blocks tenant changes for role %s in every status', async (role) => {
+    for (const status of ['ACTIVE', 'INACTIVE']) {
+      current = { ...row(), status, roles: role === null ? null : { code: role } } as unknown as ReturnType<typeof row>;
+      await expect(repository.update(id, { tenant_id: target, name: 'Changed', role: 'ADMIN' })).rejects.toThrow('User cannot change tenant');
+      expect(tx.users.update).not.toHaveBeenCalled();
+      expect(tx.users.count).not.toHaveBeenCalled();
+    }
+  });
 
   it('blocks moving an ADMIN even when demoted in the same PATCH', async () => {
     current!.roles.code = 'ADMIN';
     await expect(
-      repository.write(
+      perform(
+        repository,
         { kind: 'update', data: { tenant_id: target, role: 'EDITOR' } },
         id,
       ),
-    ).rejects.toThrow('ADMIN cannot change tenant');
+    ).rejects.toThrow('User cannot change tenant');
     expect(tx.users.update).not.toHaveBeenCalled();
   });
 
   it('does not enforce admission on same-tenant edits or ACTIVE/INACTIVE changes', async () => {
     tx.users.count.mockResolvedValue(100);
     tx.tenants.findUnique.mockResolvedValue({ status: 'INACTIVE' });
-    await repository.write(
+    await perform(
+      repository,
       { kind: 'update', data: { tenant_id: tenant, name: 'New' } },
       id,
     );
-    await repository.write({ kind: 'status', status: 'INACTIVE' }, id);
+    await perform(repository, { kind: 'status', status: 'INACTIVE' }, id);
     expect(tx.users.count).not.toHaveBeenCalled();
     expect(tx.tenants.findUnique).not.toHaveBeenCalled();
     expect(tx.users.update.mock.calls[0][0].data).toEqual({
-      tenant_id: tenant,
       name: 'New',
       updated_at: expect.any(Date),
     });
@@ -252,7 +252,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
               ? { kind: 'status' as const, status: 'ACTIVE' as const }
               : { kind: 'restore' as const };
       await expect(
-        repository.write(op, kind === 'create' ? undefined : id),
+        perform(repository, op, kind === 'create' ? undefined : id),
       ).rejects.toThrow('ACTIVE ADMIN');
       expect(tx.users.create).not.toHaveBeenCalled();
       expect(tx.users.update).not.toHaveBeenCalled();
@@ -261,7 +261,11 @@ describe('UsersRepository (mock transactions; no database)', () => {
 
   it('excludes the edited ADMIN itself and permits editing its information', async () => {
     current!.roles.code = 'ADMIN';
-    await repository.write({ kind: 'update', data: { avatar_url: null } }, id);
+    await perform(
+      repository,
+      { kind: 'update', data: { avatar_url: null } },
+      id,
+    );
     expect(tx.users.findFirst).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ id: { not: id } }),
@@ -285,22 +289,22 @@ describe('UsersRepository (mock transactions; no database)', () => {
             : kind === 'password'
               ? { kind, password_hash: 'hash' }
               : { kind };
-      await expect(repository.write(op, id)).rejects.toThrow('status');
+      await expect(perform(repository, op, id)).rejects.toThrow('status');
       expect(tx.users.update).not.toHaveBeenCalled();
     },
   );
 
   it('soft deletes with an updated timestamp, keeps links, and restores only DELETED to ACTIVE', async () => {
-    await repository.write({ kind: 'delete' }, id);
+    await perform(repository, { kind: 'delete' }, id);
     expect(tx.users.update.mock.calls[0][0].data).toEqual({
       status: 'DELETED',
       updated_at: expect.any(Date),
     });
-    await expect(repository.write({ kind: 'restore' }, id)).rejects.toThrow(
+    await expect(perform(repository, { kind: 'restore' }, id)).rejects.toThrow(
       'status',
     );
     current!.status = 'DELETED';
-    await repository.write({ kind: 'restore' }, id);
+    await perform(repository, { kind: 'restore' }, id);
     expect(tx.users.update.mock.lastCall?.[0].data).toEqual({
       status: 'ACTIVE',
       updated_at: expect.any(Date),
@@ -309,7 +313,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
 
   it('rejects missing/out-of-scope users before acquiring locks', async () => {
     current = null;
-    await expect(repository.write({ kind: 'restore' }, id)).rejects.toThrow(
+    await expect(perform(repository, { kind: 'restore' }, id)).rejects.toThrow(
       'User not found',
     );
     expect(tx.$queryRaw).not.toHaveBeenCalled();
@@ -317,7 +321,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
 
   it('changes password only for non-deleted users without changing status, role or tenant', async () => {
     current!.status = 'INACTIVE';
-    await repository.write({ kind: 'password', password_hash: 'hash' }, id);
+    await perform(repository, { kind: 'password', password_hash: 'hash' }, id);
     expect(tx.users.update.mock.calls[0][0].data).toEqual({
       password_hash: 'hash',
       updated_at: expect.any(Date),
@@ -330,7 +334,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
       .mockResolvedValueOnce(row())
       .mockResolvedValueOnce(moved)
       .mockResolvedValue(moved);
-    await repository.write({ kind: 'status', status: 'INACTIVE' }, id);
+    await perform(repository, { kind: 'status', status: 'INACTIVE' }, id);
     expect(transaction).toHaveBeenCalledTimes(2);
     expect(tx.$queryRaw.mock.calls[3][0].values).toEqual([target]);
     expect(tx.users.update).toHaveBeenCalledOnce();
@@ -343,11 +347,11 @@ describe('UsersRepository (mock transactions; no database)', () => {
         clientVersion: '7',
       }),
     );
-    await expect(repository.write(create)).rejects.toThrow('concurrently');
+    await expect(perform(repository, create)).rejects.toThrow('concurrently');
     expect(transaction).toHaveBeenCalledTimes(3);
   });
 
-  it.each(['create', 'transfer', 'restore'] as const)(
+  it.each(['create', 'restore'] as const)(
     'rechecks the last slot for two queued %s requests (mock scheduling only)',
     async (kind) => {
       if (kind === 'restore') current!.status = 'DELETED';
@@ -373,12 +377,10 @@ describe('UsersRepository (mock transactions; no database)', () => {
       const op =
         kind === 'create'
           ? create
-          : kind === 'transfer'
-            ? { kind: 'update' as const, data: { tenant_id: target } }
-            : { kind: 'restore' as const };
+          : { kind: 'restore' as const };
       const results = await Promise.allSettled([
-        repository.write(op, kind === 'create' ? undefined : id),
-        repository.write(op, kind === 'create' ? undefined : id),
+        perform(repository, op, kind === 'create' ? undefined : id),
+        perform(repository, op, kind === 'create' ? undefined : id),
       ]);
       expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
       expect((results[1] as PromiseRejectedResult).reason.getStatus()).toBe(
@@ -418,8 +420,8 @@ describe('UsersRepository (mock transactions; no database)', () => {
               ? { kind: 'status' as const, status: 'ACTIVE' as const }
               : { kind: 'restore' as const };
       const results = await Promise.allSettled([
-        repository.write(op, kind === 'create' ? undefined : id),
-        repository.write(op, kind === 'create' ? undefined : id),
+        perform(repository, op, kind === 'create' ? undefined : id),
+        perform(repository, op, kind === 'create' ? undefined : id),
       ]);
       expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
       expect((results[1] as PromiseRejectedResult).reason.getStatus()).toBe(

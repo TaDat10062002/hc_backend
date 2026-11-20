@@ -26,9 +26,10 @@ import {
 import type { Request } from 'express';
 import { ResponseMessage } from '../../../common/response/response-message.decorator.js';
 import {
+  BulkDeleteUsersDto,
+  BulkRestoreUsersDto,
   CreateUserDto,
   ListUsersQueryDto,
-  UpdateUserDto,
   UserPasswordDto,
   UserStatusDto,
 } from './dto/user.dto.js';
@@ -158,22 +159,6 @@ export class UsersController {
     return this.users.create(req.session?.userId, dto);
   }
 
-  @Patch(':id')
-  @ApiOperation({
-    summary: 'Partially update user information, role or tenant',
-    description:
-      'ADMIN cannot change tenant even when demoted in the same request. Null avatar_url clears it. Omitted fields are preserved. DELETED users cannot be updated.',
-  })
-  @ApiOkResponse({ content: response(user) })
-  @ResponseMessage('User updated successfully')
-  update(
-    @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: UpdateUserDto,
-  ) {
-    return this.users.update(req.session?.userId, id, dto);
-  }
-
   @Patch(':id/status')
   @ApiOperation({
     summary: 'Set ACTIVE or INACTIVE on a non-deleted tenant user',
@@ -198,6 +183,32 @@ export class UsersController {
   @ResponseMessage('User deleted successfully')
   delete(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
     return this.users.delete(req.session?.userId, id);
+  }
+
+  @Post('bulk-delete')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Soft-delete 1–100 tenant users atomically',
+    description:
+      'Accepts unique UUIDs in ids. Preserves linked data. Returns 400 for invalid input, 404 if any user is missing/outside scope, 409 if any user is already DELETED. Errors roll back the whole batch. Identity caches are cleared after commit.',
+  })
+  @ApiOkResponse({ content: response({ deletedCount: 2 }) })
+  @ResponseMessage('Users deleted successfully')
+  bulkDelete(@Req() req: Request, @Body() dto: BulkDeleteUsersDto) {
+    return this.users.bulkDelete(req.session?.userId, dto);
+  }
+
+  @Post('bulk-restore')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Restore 1–100 DELETED tenant users to ACTIVE atomically',
+    description:
+      'Accepts unique UUIDs in ids. Retains tenant/role. Requires ACTIVE tenants and registrations, available package capacity for the entire batch and at most one ACTIVE ADMIN per tenant, including users in this batch. Returns 400 for invalid input, 404 for missing/out-of-scope users or tenants, 409 for invalid state, admission or ADMIN conflicts. Errors roll back the entire batch; identity caches are cleared after commit.',
+  })
+  @ApiOkResponse({ content: response({ restoredCount: 2 }) })
+  @ResponseMessage('Users restored successfully')
+  bulkRestore(@Req() req: Request, @Body() dto: BulkRestoreUsersDto) {
+    return this.users.bulkRestore(req.session?.userId, dto);
   }
 
   @Post(':id/restore')
