@@ -7,10 +7,10 @@ import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { HttpExceptionFilter } from './common/filters/indext.js';
 import { SuccessResponseInterceptor } from './common/response/success-response.interceptor.js';
 import { AuthModule } from './modules/auth/auth.module.js';
-import { SystemPermissionsModule } from './modules/system-permissions/system-permissions.module.js';
-import { PackagesModule } from './modules/packages/packages.module.js';
-import { TenantsModule } from './modules/tenants/tenants.module.js';
-import { TenantRegistrationsModule } from './modules/tenant-registrations/tenant-registrations.module.js';
+import { SystemPermissionsModule } from './modules/platform/system-permissions/system-permissions.module.js';
+import { PackagesModule } from './modules/platform/packages/packages.module.js';
+import { TenantsModule } from './modules/platform/tenants/tenants.module.js';
+import { TenantRegistrationsModule } from './modules/platform/tenant-registrations/tenant-registrations.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
