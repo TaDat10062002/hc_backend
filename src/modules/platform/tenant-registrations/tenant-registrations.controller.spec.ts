@@ -8,6 +8,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { SuccessResponseInterceptor } from '../../../common/response/success-response.interceptor.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
+import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { TenantRegistrationsController } from './tenant-registrations.controller.js';
 import { TenantRegistrationsRepository } from './tenant-registrations.repository.js';
 import { TenantRegistrationsService } from './tenant-registrations.service.js';
@@ -31,6 +32,20 @@ const prismaError = (code: string) => new Prisma.PrismaClientKnownRequestError(c
 describe('Tenant registrations API', () => {
   let app: INestApplication;
   const findUser = vi.fn();
+  const cache = new Map<string, string>();
+  const redis = {
+    client: {
+      get: vi.fn(async (key: string) => cache.get(key) ?? null),
+      set: vi.fn(async (key: string, value: string, _options: { EX: number }) => {
+        cache.set(key, value);
+      }),
+      incr: vi.fn(async (key: string) => {
+        const next = Number(cache.get(key) ?? 0) + 1;
+        cache.set(key, String(next));
+        return next;
+      }),
+    },
+  };
   const repository = {
     create: vi.fn(), findById: vi.fn(), list: vi.fn(),
     updatePending: vi.fn(), deletePending: vi.fn(), deletePendingMany: vi.fn(),
@@ -44,6 +59,7 @@ describe('Tenant registrations API', () => {
       providers: [
         TenantRegistrationsService,
         { provide: TenantRegistrationsRepository, useValue: repository },
+        { provide: RedisService, useValue: redis },
         { provide: PrismaService, useValue: { users: { findUnique: findUser } } },
         SuperadminAuthService,
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
@@ -66,6 +82,8 @@ describe('Tenant registrations API', () => {
   });
   afterAll(async () => app.close());
   beforeEach(() => {
+    cache.clear();
+    Object.values(redis.client).forEach((mock) => mock.mockClear());
     findUser.mockReset().mockResolvedValue({ status: 'ACTIVE', roles: { code: 'SUPERADMIN' } });
     Object.values(repository).forEach((mock) => mock.mockReset());
     repository.create.mockResolvedValue(row());
@@ -80,6 +98,85 @@ describe('Tenant registrations API', () => {
       admin: { id: otherId, name: 'Acme', email: 'contact@acme.com', tenant_id: tenantId, status: 'ACTIVE', created_at: new Date(), updated_at: new Date() },
       permissions: [{ permission_code: 'user.read', name: 'Xem người dùng', description: 'Xem', group_code: 'user', display_order: 10 }],
     });
+  });
+
+  it('caches repeated list and detail reads for one hour and rechecks authorization', async () => {
+    const firstList = await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(200);
+    const secondList = await api().get('/api/v1/tenant-registrations?page=1&limit=10').set('x-test-session', '1').expect(200);
+    expect(secondList.body).toEqual(firstList.body);
+    expect(repository.list).toHaveBeenCalledTimes(1);
+    const firstDetail = await api().get(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(200);
+    const secondDetail = await api().get(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(200);
+    expect(secondDetail.body).toEqual(firstDetail.body);
+    expect(repository.findById).toHaveBeenCalledTimes(1);
+    for (const call of redis.client.set.mock.calls) expect(call[2]).toEqual({ EX: 3600 });
+    redis.client.get.mockClear();
+    findUser.mockResolvedValue({ status: 'ACTIVE', roles: { code: 'ADMIN' } });
+    await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(403);
+    await api().get(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(403);
+    expect(redis.client.get).not.toHaveBeenCalled();
+  });
+
+  it('separates list filters and normalizes search whitespace in cache keys', async () => {
+    for (const query of ['', 'page=2', 'limit=5', `tenantId=${tenantId}`, 'status=ACTIVE', 'search=pro']) {
+      await api().get(`/api/v1/tenant-registrations?${query}`).set('x-test-session', '1').expect(200);
+    }
+    await api().get('/api/v1/tenant-registrations?search=%20pro%20').set('x-test-session', '1').expect(200);
+    expect(repository.list).toHaveBeenCalledTimes(6);
+    for (const registrationId of [id, otherId]) {
+      await api().get(`/api/v1/tenant-registrations/${registrationId}`).set('x-test-session', '1').expect(200);
+    }
+    expect(repository.findById).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['create', 'update', 'delete', 'bulk', 'activate', 'upgrade', 'downgrade'])('invalidates list and detail cache after %s succeeds', async (action) => {
+    const read = async () => {
+      await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(200);
+      return api().get(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(200);
+    };
+    await read();
+    repository.changePackage.mockResolvedValue(row());
+    switch (action) {
+      case 'create':
+        await api().post('/api/v1/tenant-registrations').set('x-test-session', '1').send({ tenantId, packageId }).expect(201);
+        break;
+      case 'update':
+        await api().put(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').send({ packageId }).expect(200);
+        break;
+      case 'delete':
+        await api().delete(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(200);
+        break;
+      case 'bulk':
+        await api().delete('/api/v1/tenant-registrations/bulk').set('x-test-session', '1').send({ selectedIds: [id] }).expect(200);
+        break;
+      case 'activate':
+        await api().post(`/api/v1/tenant-registrations/${id}/active`).set('x-test-session', '1').send({ startedAt: upgradeDates.started_at, endedAt: upgradeDates.ended_at }).expect(200);
+        break;
+      default:
+        await api().post(`/api/v1/tenant-registrations/${id}/${action}`).set('x-test-session', '1').send(action === 'upgrade' ? upgradeDates : {}).expect(200);
+    }
+    expect(redis.client.incr.mock.calls.filter(([key]) => key === 'tenant-registrations:cache:version')).toHaveLength(1);
+    if (action === 'activate') expect(redis.client.incr).toHaveBeenCalledWith('users:cache:version');
+    repository.findById.mockResolvedValue(row({ status: 'ACTIVE' }));
+    const refreshed = await read();
+    expect(refreshed.body.data.status).toBe('ACTIVE');
+    expect(repository.list).toHaveBeenCalledTimes(2);
+    expect(repository.findById).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps cache when a mutation fails or bulk deletion changes nothing', async () => {
+    await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(200);
+    repository.create.mockRejectedValueOnce(prismaError('P2002'));
+    await api().post('/api/v1/tenant-registrations').set('x-test-session', '1').send({ tenantId, packageId }).expect(409);
+    repository.changePackage.mockRejectedValueOnce(new ConflictException());
+    await api().post(`/api/v1/tenant-registrations/${id}/downgrade`).set('x-test-session', '1').expect(409);
+    repository.activate.mockResolvedValueOnce({ kind: 'active' });
+    await api().post(`/api/v1/tenant-registrations/${id}/active`).set('x-test-session', '1').send({ startedAt: upgradeDates.started_at, endedAt: upgradeDates.ended_at }).expect(409);
+    repository.deletePendingMany.mockResolvedValueOnce({ count: 0 });
+    await api().delete('/api/v1/tenant-registrations/bulk').set('x-test-session', '1').send({ selectedIds: [id] }).expect(200);
+    await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(200);
+    expect(redis.client.incr).not.toHaveBeenCalled();
+    expect(repository.list).toHaveBeenCalledTimes(1);
   });
 
   it('requires current ACTIVE SUPERADMIN for every route', async () => {

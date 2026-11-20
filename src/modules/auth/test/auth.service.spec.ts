@@ -14,11 +14,12 @@ describe('AuthService', () => {
   const get = vi.fn();
   const set = vi.fn();
   const del = vi.fn();
+  const incr = vi.fn();
   const auth = new AuthService({
     findByEmail,
     findIdentityById,
     findById, updateProfile, updatePassword,
-  } as unknown as AuthRepository, { client: { get, set, del } } as unknown as RedisService);
+  } as unknown as AuthRepository, { client: { get, set, del, incr } } as unknown as RedisService);
   let passwordHash: string;
 
   beforeAll(async () => {
@@ -31,6 +32,7 @@ describe('AuthService', () => {
     get.mockReset();
     set.mockReset();
     del.mockReset();
+    incr.mockReset();
     findById.mockReset();
     updateProfile.mockReset();
     updatePassword.mockReset();
@@ -144,9 +146,19 @@ describe('AuthService', () => {
     await expect(auth.updateProfile({ session }, { name: 'New name', avatar_url: null })).resolves.toEqual(identity);
     expect(updateProfile).toHaveBeenCalledWith('user-1', { name: 'New name', avatar_url: null });
     expect(del).toHaveBeenCalledWith('auth:identity:user-1');
+    expect(incr).toHaveBeenCalledExactlyOnceWith('users:cache:version');
     findIdentityById.mockResolvedValue({ ...identity, id: 'other' });
     await expect(auth.updateProfile({ session }, { name: 'No' })).rejects.toBeInstanceOf(UnauthorizedException);
     expect(updateProfile).toHaveBeenCalledOnce();
+    expect(incr).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not invalidate users cache when the profile write changes nothing', async () => {
+    findIdentityById.mockResolvedValue({ id: 'user-1', status: 'ACTIVE' });
+    updateProfile.mockResolvedValue({ count: 0 });
+    const session = { userId: 'user-1' } as Session & Partial<SessionData>;
+    await expect(auth.updateProfile({ session }, { name: 'New' })).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(incr).not.toHaveBeenCalled();
   });
 
   it('returns the updated profile from /me after invalidating a cached identity', async () => {

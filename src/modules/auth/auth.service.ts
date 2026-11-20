@@ -86,6 +86,7 @@ export class AuthService {
     if (result.count !== 1)
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     await this.redis.client.del(`auth:identity:${userId}`);
+    await this.redis.client.incr('users:cache:version');
     return this.currentUser(userId);
   }
 

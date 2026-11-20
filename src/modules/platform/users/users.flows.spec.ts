@@ -147,7 +147,7 @@ describe('Tenant user API lifecycle without database', () => {
         UsersRepository,
         SuperadminAuthService,
         { provide: PrismaService, useValue: prisma },
-        { provide: RedisService, useValue: { client: { del: async () => 1 } } },
+        { provide: RedisService, useValue: { client: { del: async () => 1, get: async () => null, set: async () => {}, incr: async () => 1 } } },
       ],
     }).compile();
     app = module.createNestApplication();

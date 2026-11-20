@@ -22,6 +22,22 @@ import {
 } from './dto/user.dto.js';
 import { UsersRepository, type UserRow } from './users.repository.js';
 
+const CACHE_VERSION_KEY = 'users:cache:version';
+const CACHE_TTL_SECONDS = 60 * 60;
+
+type UserDetail = ReturnType<UsersService['detail']>;
+type UserListResult = {
+  items: UserDetail[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasPrevious: boolean;
+    hasNext: boolean;
+  };
+};
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -45,7 +61,10 @@ export class UsersService {
     };
   }
 
-  async list(userId: string | undefined, query: ListUsersQueryDto) {
+  async list(
+    userId: string | undefined,
+    query: ListUsersQueryDto,
+  ): Promise<UserListResult> {
     await this.auth.authorize(userId, 'users');
     const page = Number(query.page ?? 1),
       limit = Number(query.limit ?? 10);
@@ -60,17 +79,25 @@ export class UsersService {
     )
       throw new BadRequestException('Invalid page or limit.');
     const search = query.search?.trim();
+    const version = await this.cacheVersion();
+    const key = `users:list:${version}:${JSON.stringify([page, limit, query.tenant_id ?? null, query.status ?? null, search ?? null])}`;
+    const cached = await this.redis.client.get(key);
+    if (cached) return JSON.parse(cached) as UserListResult;
     const where: Prisma.usersWhereInput = {
       status: query.status ?? { not: 'DELETED' },
       ...(query.tenant_id ? { tenant_id: query.tenant_id } : {}),
-      ...(search ? { OR: [
-        { name: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
-      ] } : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' } },
+              { email: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
     };
     const [items, total] = await this.repository.list(page, limit, where);
     const totalPages = Math.ceil(total / limit);
-    return {
+    const result = {
       items: items.map((row) => this.detail(row)),
       pagination: {
         page,
@@ -81,22 +108,39 @@ export class UsersService {
         hasNext: page < totalPages,
       },
     };
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
   async findOne(userId: string | undefined, id: string) {
     await this.auth.authorize(userId, 'users');
+    const version = await this.cacheVersion();
+    const key = `users:detail:${version}:${id}`;
+    const cached = await this.redis.client.get(key);
+    if (cached) return JSON.parse(cached) as UserDetail;
     const row = await this.repository.findById(id);
     if (!row) throw new NotFoundException('User not found.');
-    return this.detail(row);
+    const result = this.detail(row);
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
-  private async save(
-    action: () => Promise<UserRow>,
-    invalidateIdentity = true,
-  ) {
+  async create(userId: string | undefined, dto: CreateUserDto) {
+    await this.auth.authorize(userId, 'users');
+    const passwordHash = await hash(dto.password);
     let row: UserRow;
     try {
-      row = await action();
+      row = await this.repository.create({
+        name: dto.name,
+        email: dto.email,
+        tenant_id: dto.tenant_id,
+        role: dto.role,
+        password_hash: passwordHash,
+      });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -114,45 +158,114 @@ export class UsersService {
       // Do not pass them to the application's logging exception filter.
       throw new InternalServerErrorException('Unable to save user.');
     }
-    if (invalidateIdentity) {
-      try {
-        await this.redis.client.del(`auth:identity:${row.id}`);
-      } catch {
-        this.logger.warn(
-          'User saved; identity cache invalidation failed. Cached identity expires within 60 seconds.',
-        );
-      }
+    try {
+      await this.redis.client.del(`auth:identity:${row.id}`);
+    } catch {
+      this.logger.warn(
+        'User saved; identity cache invalidation failed. Cached identity expires within 60 seconds.',
+      );
     }
+    await this.invalidateCache();
     return this.detail(row);
-  }
-
-  async create(userId: string | undefined, dto: CreateUserDto) {
-    await this.auth.authorize(userId, 'users');
-    const passwordHash = await hash(dto.password);
-    return this.save(() =>
-      this.repository.create({
-        name: dto.name,
-        email: dto.email,
-        tenant_id: dto.tenant_id,
-        role: dto.role,
-        password_hash: passwordHash,
-      }),
-    );
   }
 
   async update(userId: string | undefined, id: string, dto: UpdateUserDto) {
     await this.auth.authorize(userId, 'users');
     if (!Object.values(dto).some((v) => v !== undefined))
       throw new BadRequestException('Update body must not be empty.');
-    return this.save(() => this.repository.update(id, dto));
+    let row: UserRow;
+    try {
+      row = await this.repository.update(id, dto);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
+        throw new ConflictException(
+          /tenant_id|users_one_active_admin_per_tenant/.test(target)
+            ? 'Tenant already has an ACTIVE ADMIN.'
+            : 'User email already exists.',
+        );
+      }
+      if (error instanceof HttpException) throw error;
+      // Prisma errors can include the write arguments (including password_hash).
+      // Do not pass them to the application's logging exception filter.
+      throw new InternalServerErrorException('Unable to save user.');
+    }
+    try {
+      await this.redis.client.del(`auth:identity:${row.id}`);
+    } catch {
+      this.logger.warn(
+        'User saved; identity cache invalidation failed. Cached identity expires within 60 seconds.',
+      );
+    }
+    await this.invalidateCache();
+    return this.detail(row);
   }
   async setStatus(userId: string | undefined, id: string, dto: UserStatusDto) {
     await this.auth.authorize(userId, 'users');
-    return this.save(() => this.repository.setStatus(id, dto.status));
+    let row: UserRow;
+    try {
+      row = await this.repository.setStatus(id, dto.status);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
+        throw new ConflictException(
+          /tenant_id|users_one_active_admin_per_tenant/.test(target)
+            ? 'Tenant already has an ACTIVE ADMIN.'
+            : 'User email already exists.',
+        );
+      }
+      if (error instanceof HttpException) throw error;
+      // Prisma errors can include the write arguments (including password_hash).
+      // Do not pass them to the application's logging exception filter.
+      throw new InternalServerErrorException('Unable to save user.');
+    }
+    try {
+      await this.redis.client.del(`auth:identity:${row.id}`);
+    } catch {
+      this.logger.warn(
+        'User saved; identity cache invalidation failed. Cached identity expires within 60 seconds.',
+      );
+    }
+    await this.invalidateCache();
+    return this.detail(row);
   }
   async delete(userId: string | undefined, id: string) {
     await this.auth.authorize(userId, 'users');
-    return this.save(() => this.repository.delete(id));
+    let row: UserRow;
+    try {
+      row = await this.repository.delete(id);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
+        throw new ConflictException(
+          /tenant_id|users_one_active_admin_per_tenant/.test(target)
+            ? 'Tenant already has an ACTIVE ADMIN.'
+            : 'User email already exists.',
+        );
+      }
+      if (error instanceof HttpException) throw error;
+      // Prisma errors can include the write arguments (including password_hash).
+      // Do not pass them to the application's logging exception filter.
+      throw new InternalServerErrorException('Unable to save user.');
+    }
+    try {
+      await this.redis.client.del(`auth:identity:${row.id}`);
+    } catch {
+      this.logger.warn(
+        'User saved; identity cache invalidation failed. Cached identity expires within 60 seconds.',
+      );
+    }
+    await this.invalidateCache();
+    return this.detail(row);
   }
   async bulkDelete(userId: string | undefined, dto: BulkDeleteUsersDto) {
     await this.auth.authorize(userId, 'users');
@@ -172,6 +285,7 @@ export class UsersService {
         );
       }
     }
+    if (result.deletedCount > 0) await this.invalidateCache();
     return result;
   }
   async bulkRestore(userId: string | undefined, dto: BulkRestoreUsersDto) {
@@ -197,20 +311,79 @@ export class UsersService {
         );
       }
     }
+    if (result.restoredCount > 0) await this.invalidateCache();
     return result;
+  }
+
+  private async cacheVersion(): Promise<string> {
+    return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
+  }
+
+  private async invalidateCache(): Promise<void> {
+    try {
+      await this.redis.client.incr(CACHE_VERSION_KEY);
+    } catch {
+      this.logger.warn(
+        'Users saved; read cache invalidation failed. Cached data expires within one hour.',
+      );
+    }
   }
 
   async restore(userId: string | undefined, id: string) {
     await this.auth.authorize(userId, 'users');
-    return this.save(() => this.repository.restore(id));
+    let row: UserRow;
+    try {
+      row = await this.repository.restore(id);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
+        throw new ConflictException(
+          /tenant_id|users_one_active_admin_per_tenant/.test(target)
+            ? 'Tenant already has an ACTIVE ADMIN.'
+            : 'User email already exists.',
+        );
+      }
+      if (error instanceof HttpException) throw error;
+      // Prisma errors can include the write arguments (including password_hash).
+      // Do not pass them to the application's logging exception filter.
+      throw new InternalServerErrorException('Unable to save user.');
+    }
+    try {
+      await this.redis.client.del(`auth:identity:${row.id}`);
+    } catch {
+      this.logger.warn(
+        'User saved; identity cache invalidation failed. Cached identity expires within 60 seconds.',
+      );
+    }
+    await this.invalidateCache();
+    return this.detail(row);
   }
   async password(userId: string | undefined, id: string, dto: UserPasswordDto) {
     await this.auth.authorize(userId, 'users');
     const passwordHash = await hash(dto.newPassword);
-    await this.save(
-      () => this.repository.updatePassword(id, passwordHash),
-      false,
-    );
+    try {
+      await this.repository.updatePassword(id, passwordHash);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
+        throw new ConflictException(
+          /tenant_id|users_one_active_admin_per_tenant/.test(target)
+            ? 'Tenant already has an ACTIVE ADMIN.'
+            : 'User email already exists.',
+        );
+      }
+      if (error instanceof HttpException) throw error;
+      // Prisma errors can include the write arguments (including password_hash).
+      // Do not pass them to the application's logging exception filter.
+      throw new InternalServerErrorException('Unable to save user.');
+    }
+    await this.invalidateCache();
     return { success: true };
   }
 }

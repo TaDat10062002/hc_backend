@@ -47,7 +47,7 @@ describe('Bulk restore to ACTIVE without database', () => {
   const service = new UsersService(
     repository,
     { authorize: vi.fn() } as unknown as SuperadminAuthService,
-    { client: { del } } as unknown as RedisService,
+    { client: { del, incr: vi.fn(async () => 1) } } as unknown as RedisService,
   );
 
   beforeEach(() => {

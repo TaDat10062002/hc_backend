@@ -23,6 +23,11 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
     const cache = new Map<string, string>();
     const redis = {
       client: {
+        incr: vi.fn(async (key: string) => {
+          const next = Number(cache.get(key) ?? 0) + 1;
+          cache.set(key, String(next));
+          return next;
+        }),
         get: vi.fn(async (key: string) => cache.get(key) ?? null),
         set: vi.fn(async (key: string, value: string) => {
           cache.set(key, value);

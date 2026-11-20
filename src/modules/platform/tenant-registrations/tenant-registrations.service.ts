@@ -7,6 +7,7 @@ import {
 import { Prisma } from '../../../generated/prisma/client.js';
 import { hash } from 'argon2';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
+import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import {
   ActivateTenantRegistrationDto,
   CreateTenantRegistrationDto,
@@ -20,11 +21,28 @@ type DetailRow = NonNullable<
   Awaited<ReturnType<TenantRegistrationsRepository['findById']>>
 >;
 
+const CACHE_VERSION_KEY = 'tenant-registrations:cache:version';
+const CACHE_TTL_SECONDS = 60 * 60;
+
+type RegistrationDetail = ReturnType<TenantRegistrationsService['detail']>;
+type RegistrationListResult = {
+  items: RegistrationDetail[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasPrevious: boolean;
+    hasNext: boolean;
+  };
+};
+
 @Injectable()
 export class TenantRegistrationsService {
   constructor(
     private readonly repository: TenantRegistrationsRepository,
     private readonly auth: SuperadminAuthService,
+    private readonly redis: RedisService,
   ) {}
 
   private detail(row: DetailRow) {
@@ -74,15 +92,17 @@ export class TenantRegistrationsService {
         throw new BadRequestException('started_at and ended_at are required; started_at must be before or equal to ended_at.');
       period = { startedAt, endedAt };
     }
-    return this.detail(await this.repository.changePackage(id, code, period));
+    const row = await this.repository.changePackage(id, code, period);
+    await this.invalidateCache();
+    return this.detail(row);
   }
 
   async create(userId: string | undefined, dto: CreateTenantRegistrationDto) {
     await this.authorize(userId);
     try {
-      return this.detail(
-        await this.repository.create(dto.tenantId, dto.packageId),
-      );
+      const row = await this.repository.create(dto.tenantId, dto.packageId);
+      await this.invalidateCache();
+      return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
         throw new ConflictException('Tenant already has a registration.');
@@ -95,7 +115,7 @@ export class TenantRegistrationsService {
   async list(
     userId: string | undefined,
     query: ListTenantRegistrationsQueryDto,
-  ) {
+  ): Promise<RegistrationListResult> {
     await this.authorize(userId);
     const page = Number(query.page ?? 1);
     const limit = Number(query.limit ?? 10);
@@ -108,15 +128,20 @@ export class TenantRegistrationsService {
       (page - 1) * limit > Number.MAX_SAFE_INTEGER
     )
       throw new BadRequestException('Invalid page or limit.');
+    const search = query.search?.trim();
+    const version = await this.cacheVersion();
+    const key = `tenant-registrations:list:${version}:${JSON.stringify([page, limit, query.tenantId ?? null, query.status ?? null, search ?? null])}`;
+    const cached = await this.redis.client.get(key);
+    if (cached) return JSON.parse(cached) as RegistrationListResult;
     const [rows, total] = await this.repository.list(
       page,
       limit,
       query.tenantId,
       query.status,
-      query.search?.trim(),
+      search,
     );
     const totalPages = Math.ceil(total / limit);
-    return {
+    const result = {
       items: rows.map((row) => this.detail(row)),
       pagination: {
         page,
@@ -127,13 +152,25 @@ export class TenantRegistrationsService {
         hasNext: page < totalPages,
       },
     };
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
   async findOne(userId: string | undefined, id: string) {
     await this.authorize(userId);
+    const version = await this.cacheVersion();
+    const key = `tenant-registrations:detail:${version}:${id}`;
+    const cached = await this.redis.client.get(key);
+    if (cached) return JSON.parse(cached) as RegistrationDetail;
     const row = await this.repository.findById(id);
     if (!row) throw new NotFoundException('Tenant registration not found.');
-    return this.detail(row);
+    const result = this.detail(row);
+    await this.redis.client.set(key, JSON.stringify(result), {
+      EX: CACHE_TTL_SECONDS,
+    });
+    return result;
   }
 
   async update(
@@ -143,9 +180,9 @@ export class TenantRegistrationsService {
   ) {
     await this.authorize(userId);
     try {
-      return this.detail(
-        await this.repository.updatePending(id, dto.packageId),
-      );
+      const row = await this.repository.updatePending(id, dto.packageId);
+      await this.invalidateCache();
+      return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2003'))
         throw new BadRequestException('Package not found.');
@@ -163,7 +200,10 @@ export class TenantRegistrationsService {
   async delete(userId: string | undefined, id: string) {
     await this.authorize(userId);
     const result = await this.repository.deletePending(id);
-    if (result.count === 1) return { id };
+    if (result.count === 1) {
+      await this.invalidateCache();
+      return { id };
+    }
     if (!(await this.repository.findById(id)))
       throw new NotFoundException('Tenant registration not found.');
     throw new ConflictException('Only pending registrations can be deleted.');
@@ -171,7 +211,9 @@ export class TenantRegistrationsService {
 
   async deleteMany(userId: string | undefined, selectedIds: string[]) {
     await this.authorize(userId);
-    return this.repository.deletePendingMany(selectedIds);
+    const result = await this.repository.deletePendingMany(selectedIds);
+    if (result.count > 0) await this.invalidateCache();
+    return result;
   }
 
   async activate(
@@ -212,6 +254,8 @@ export class TenantRegistrationsService {
         throw new ConflictException(
           'Only pending registrations can be activated.',
         );
+      await this.invalidateCache();
+      await this.redis.client.incr('users:cache:version');
       return {
         registration: this.detail(result.registration),
         admin: {
@@ -240,5 +284,13 @@ export class TenantRegistrationsService {
         );
       throw error;
     }
+  }
+
+  private async cacheVersion(): Promise<string> {
+    return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
+  }
+
+  private async invalidateCache(): Promise<void> {
+    await this.redis.client.incr(CACHE_VERSION_KEY);
   }
 }

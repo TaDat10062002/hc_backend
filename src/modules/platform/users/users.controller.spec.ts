@@ -47,6 +47,16 @@ describe('Users HTTP contract (mock repository; no database)', () => {
   };
   const identity = vi.fn();
   const del = vi.fn();
+  const cache = new Map<string, string>();
+  const get = vi.fn(async (key: string) => cache.get(key) ?? null);
+  const set = vi.fn(async (key: string, value: string, _options: { EX: number }) => {
+    cache.set(key, value);
+  });
+  const incr = vi.fn(async (key: string) => {
+    const next = Number(cache.get(key) ?? 0) + 1;
+    cache.set(key, String(next));
+    return next;
+  });
   const api = () => request(app.getHttpServer());
   const create = {
     name: ' An ',
@@ -62,7 +72,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
         UsersService,
         SuperadminAuthService,
         { provide: UsersRepository, useValue: repository },
-        { provide: RedisService, useValue: { client: { del } } },
+        { provide: RedisService, useValue: { client: { del, get, set, incr } } },
         {
           provide: PrismaService,
           useValue: { users: { findUnique: identity } },
@@ -90,6 +100,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
   afterAll(async () => app.close());
   beforeEach(() => {
     vi.resetAllMocks();
+    cache.clear();
     identity.mockResolvedValue({
       status: 'ACTIVE',
       roles: { code: 'SUPERADMIN' },
@@ -106,6 +117,102 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     ])
       method.mockResolvedValue(row());
     del.mockResolvedValue(1);
+  });
+
+  it('caches list and detail reads for one hour and checks current authorization on cache hits', async () => {
+    const first = await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
+    const second = await api().get('/api/v1/users?page=1&limit=10').set('x-session', 'yes').expect(200);
+    expect(second.body).toEqual(first.body);
+    expect(repository.list).toHaveBeenCalledTimes(1);
+    const detail = await api().get(`/api/v1/users/${id}`).set('x-session', 'yes').expect(200);
+    const cached = await api().get(`/api/v1/users/${id}`).set('x-session', 'yes').expect(200);
+    expect(cached.body).toEqual(detail.body);
+    expect(repository.findById).toHaveBeenCalledTimes(1);
+    for (const call of set.mock.calls) {
+      expect(call[2]).toEqual({ EX: 3600 });
+      expect(call[1]).not.toMatch(/password|auth:identity/);
+    }
+    get.mockClear();
+    identity.mockResolvedValue({ status: 'INACTIVE', roles: { code: 'SUPERADMIN' } });
+    await api().get('/api/v1/users').set('x-session', 'yes').expect(401);
+    await api().get(`/api/v1/users/${id}`).set('x-session', 'yes').expect(401);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('separates cache entries by pagination, tenant, status, search and user ID', async () => {
+    for (const query of ['', 'page=2', 'limit=5', `tenant_id=${tenant}`, 'status=DELETED', 'search=an']) {
+      await api().get(`/api/v1/users?${query}`).set('x-session', 'yes').expect(200);
+    }
+    await api().get('/api/v1/users?search=%20an%20').set('x-session', 'yes').expect(200);
+    expect(repository.list).toHaveBeenCalledTimes(6);
+    for (const userId of [id, target]) {
+      await api().get(`/api/v1/users/${userId}`).set('x-session', 'yes').expect(200);
+    }
+    expect(repository.findById).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['create', 'update', 'status', 'delete', 'restore', 'password', 'bulk-delete', 'bulk-restore'])('invalidates list and detail cache after %s succeeds', async (action) => {
+    const read = async () => {
+      await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
+      return api().get(`/api/v1/users/${id}`).set('x-session', 'yes').expect(200);
+    };
+    await read();
+    repository.bulkDelete.mockResolvedValue({ deletedCount: 1 });
+    repository.bulkRestore.mockResolvedValue({ restoredCount: 1 });
+    switch (action) {
+      case 'create':
+        await api().post('/api/v1/users').set('x-session', 'yes').send(create).expect(201);
+        break;
+      case 'update':
+        await app.get(UsersService).update(id, id, { name: 'New name' });
+        break;
+      case 'delete':
+        await api().delete(`/api/v1/users/${id}`).set('x-session', 'yes').expect(200);
+        break;
+      case 'restore':
+        await api().post(`/api/v1/users/${id}/restore`).set('x-session', 'yes').expect(200);
+        break;
+      case 'bulk-delete':
+      case 'bulk-restore':
+        await api().post(`/api/v1/users/${action}`).set('x-session', 'yes').send({ ids: [id] }).expect(200);
+        break;
+      default:
+        await api().patch(`/api/v1/users/${id}/${action}`).set('x-session', 'yes')
+          .send(action === 'status' ? { status: 'INACTIVE' } : { newPassword: 'new-password' }).expect(200);
+    }
+    expect(incr).toHaveBeenCalledExactlyOnceWith('users:cache:version');
+    repository.findById.mockResolvedValue({ ...row(), name: 'Refreshed' });
+    const refreshed = await read();
+    expect(refreshed.body.data.name).toBe('Refreshed');
+    expect(repository.list).toHaveBeenCalledTimes(2);
+    expect(repository.findById).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps read cache on failed writes and batches that change nothing', async () => {
+    await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
+    repository.update.mockRejectedValueOnce(new Error('write failed'));
+    await expect(app.get(UsersService).update(id, id, { name: 'New' })).rejects.toThrow('Unable to save user.');
+    repository.bulkDelete.mockResolvedValue({ deletedCount: 0 });
+    repository.bulkRestore.mockResolvedValue({ restoredCount: 0 });
+    for (const action of ['bulk-delete', 'bulk-restore']) {
+      await api().post(`/api/v1/users/${action}`).set('x-session', 'yes').send({ ids: [id] }).expect(200);
+    }
+    await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
+    expect(repository.list).toHaveBeenCalledTimes(1);
+    expect(incr).not.toHaveBeenCalled();
+  });
+
+  it('preserves successful writes if read cache invalidation fails', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    incr.mockRejectedValueOnce(new Error('private redis connection details'));
+    try {
+      await expect(app.get(UsersService).update(id, id, { name: 'New' })).resolves.toMatchObject({ id });
+      expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('one hour'));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private redis');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('protects every route using current account state', async () => {
@@ -178,7 +285,9 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     expect(result.body.data).not.toHaveProperty('password_hash');
     expect(result.body.data).not.toHaveProperty('password');
     repository.findById.mockResolvedValue(null);
-    await api().get(`/api/v1/users/${id}`).set('x-session', 'yes').expect(404);
+    await api().get(`/api/v1/users/${target}`).set('x-session', 'yes').expect(404);
+    await api().get(`/api/v1/users/${target}`).set('x-session', 'yes').expect(404);
+    expect(repository.findById).toHaveBeenCalledTimes(3);
   });
 
   it('combines status and tenant filters', async () => {
