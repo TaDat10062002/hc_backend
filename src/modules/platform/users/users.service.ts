@@ -21,7 +21,6 @@ import {
   UserStatusDto,
 } from './dto/user.dto.js';
 import { UsersRepository, type UserRow } from './users.repository.js';
-import { userDateRange } from './user-date-range.js';
 
 @Injectable()
 export class UsersService {
@@ -64,20 +63,10 @@ export class UsersService {
     const where: Prisma.usersWhereInput = {
       status: query.status ?? { not: 'DELETED' },
       ...(query.tenant_id ? { tenant_id: query.tenant_id } : {}),
-      ...(search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { email: { contains: search, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
-      ...(query.created_from || query.created_to
-        ? { created_at: userDateRange(query.created_from, query.created_to) }
-        : {}),
-      ...(query.updated_from || query.updated_to
-        ? { updated_at: userDateRange(query.updated_from, query.updated_to) }
-        : {}),
+      ...(search ? { OR: [
+        { name: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+      ] } : {}),
     };
     const [items, total] = await this.repository.list(page, limit, where);
     const totalPages = Math.ceil(total / limit);

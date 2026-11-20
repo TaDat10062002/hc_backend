@@ -181,19 +181,16 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     await api().get(`/api/v1/users/${id}`).set('x-session', 'yes').expect(404);
   });
 
-  it('combines filters and converts inclusive Vietnam dates to exclusive UTC bounds', async () => {
+  it('combines status and tenant filters', async () => {
     const result = await api()
       .get('/api/v1/users')
       .set('x-session', 'yes')
       .query({
         page: 2,
         limit: 5,
-        search: ' An ',
         tenant_id: tenant,
         status: 'DELETED',
-        created_from: '2026-11-20',
-        created_to: '2026-11-20',
-        updated_to: '2026-11-21',
+        search: ' An ',
       })
       .expect(200);
     expect(repository.list).toHaveBeenCalledWith(2, 5, {
@@ -203,11 +200,6 @@ describe('Users HTTP contract (mock repository; no database)', () => {
         { name: { contains: 'An', mode: 'insensitive' } },
         { email: { contains: 'An', mode: 'insensitive' } },
       ],
-      created_at: {
-        gte: new Date('2026-11-19T17:00:00Z'),
-        lt: new Date('2026-11-20T17:00:00Z'),
-      },
-      updated_at: { lt: new Date('2026-11-21T17:00:00Z') },
     });
     expect(result.body).toMatchObject({
       success: true,
@@ -232,9 +224,10 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     { tenant_id: 'bad' },
     { status: 'UNKNOWN' },
     { unknown: 'x' },
-    { created_from: '2026-02-30' },
-    { created_from: '2026-11-21', created_to: '2026-11-20' },
-    { updated_from: 'bad' },
+    { created_from: '2026-11-20' },
+    { created_to: '2026-11-20' },
+    { updated_from: '2026-11-20' },
+    { updated_to: '2026-11-20' },
   ])('rejects bad list query %j', async (query) => {
     await api()
       .get('/api/v1/users')
@@ -601,9 +594,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       }
     expect(doc.components?.schemas?.ListUsersQueryDto).toBeUndefined(); // Swagger emits query parameters directly.
     const params = doc.paths['/api/v1/users']?.get?.parameters ?? [];
-    expect(params.map((p) => ('name' in p ? p.name : ''))).toContain(
-      'created_from',
-    );
+    expect(params.map((p) => ('name' in p ? p.name : '')).sort()).toEqual(['limit', 'page', 'search', 'status', 'tenant_id']);
     expect(JSON.stringify(doc.paths)).not.toContain('password_hash');
   });
 });

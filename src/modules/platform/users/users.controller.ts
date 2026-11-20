@@ -119,7 +119,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'List tenant users across tenants',
     description:
-      'Name/email case-insensitive search, AND filters, Vietnam calendar date ranges; created_at DESC/id DESC. Excludes DELETED by default.',
+      'Search name or email and filter by status and tenant_id; created_at DESC/id DESC. Excludes DELETED by default.',
   })
   @ApiOkResponse({
     content: response({

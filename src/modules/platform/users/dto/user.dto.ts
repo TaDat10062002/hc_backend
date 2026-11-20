@@ -135,7 +135,7 @@ export class ListUsersQueryDto {
   @Matches(/^[1-9]\d*$/)
   limit?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Search name or email (case-insensitive).' })
   @IsOptional()
   @IsString()
   search?: string;
@@ -153,29 +153,4 @@ export class ListUsersQueryDto {
   @IsUUID()
   tenant_id?: string;
 
-  @ApiPropertyOptional({
-    example: '2026-11-20',
-    description: 'YYYY-MM-DD, Asia/Ho_Chi_Minh; inclusive.',
-  })
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
-  created_from?: string;
-
-  @ApiPropertyOptional({
-    example: '2026-11-20',
-    description: 'Inclusive Vietnam calendar date.',
-  })
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
-  created_to?: string;
-
-  @ApiPropertyOptional({ example: '2026-11-20' })
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
-  updated_from?: string;
-
-  @ApiPropertyOptional({ example: '2026-11-20' })
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
-  updated_to?: string;
 }
