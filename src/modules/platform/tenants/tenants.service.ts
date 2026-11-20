@@ -10,10 +10,12 @@ import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import {
   CreateTenantDto,
   ListTenantsQueryDto,
+  ListActiveTenantsQueryDto,
   UpdateTenantDto,
   UpdateTenantStatusDto,
 } from './dto/tenant.dto.js';
 import { TenantsRepository } from './tenants.repository.js';
+import { decodeTenantCursor, encodeTenantCursor } from './tenant-cursor.js';
 
 const CACHE_VERSION_KEY = 'tenants:cache:version';
 const CACHE_TTL_SECONDS = 60 * 60;
@@ -37,6 +39,33 @@ export class TenantsService {
     private readonly redis: RedisService,
     private readonly auth: SuperadminAuthService,
   ) {}
+
+  async listActive(
+    userId: string | undefined,
+    query: ListActiveTenantsQueryDto,
+  ) {
+    await this.authorize(userId);
+    const limit = Number(query.limit ?? 100);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new BadRequestException('Invalid limit.');
+    const cursor =
+      query.cursor === undefined ? undefined : decodeTenantCursor(query.cursor);
+    const rows = await this.repository.listActive(limit, cursor);
+    const hasMore = rows.length > limit;
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return {
+      items: items.map((row) => this.detail(row)),
+      hasMore,
+      nextCursor:
+        hasMore && last
+          ? encodeTenantCursor(
+              last.created_at.toISOString().replace(/Z$/, '000Z'),
+              last.id,
+            )
+          : null,
+    };
+  }
 
   private async cacheVersion(): Promise<string> {
     return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';

@@ -242,7 +242,7 @@ describe('Tenant registrations API', () => {
       const response = await api().post(url).set('x-test-session', '1').send(dates).expect(status);
       expect(JSON.stringify(response.body)).not.toContain('123456789');
     }
-    repository.activate.mockRejectedValueOnce(prismaError('P2002'));
+    repository.activate.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('ADMIN conflict', { code: 'P2002', clientVersion: '7.10.1', meta: { target: 'users_one_active_admin_per_tenant' } }));
     const response = await api().post(url).set('x-test-session', '1').send(dates).expect(409);
     expect(JSON.stringify(response.body)).not.toContain('123456789');
   });

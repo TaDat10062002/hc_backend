@@ -2,7 +2,9 @@
 
 ## Vì sao
 
-SUPERADMIN cần quản lý tài khoản thuộc mọi tenant để hỗ trợ vận hành, cập nhật thông tin và mật khẩu, đồng thời bảo đảm mỗi tenant chỉ có tối đa một ADMIN hoạt động và không tăng số người dùng vượt hạn mức gói. Bộ chọn tenant cần tải tiếp bằng cursor thay vì bị giới hạn ở 100 tenant đầu tiên.
+SUPERADMIN cần quản lý tài khoản thuộc mọi tenant để hỗ trợ vận hành, cập nhật thông tin và mật khẩu, đồng thời bảo đảm mỗi tenant chỉ có tối đa một ADMIN hoạt động và không tăng số người dùng vượt hạn mức gói. API danh sách tenant ACTIVE cần tải tiếp bằng cursor thay vì bị giới hạn ở 100 tenant đầu tiên.
+
+Change này chỉ bao gồm backend. Tài liệu frontend sẽ được tạo riêng trong `frontend/openspec` khi bắt đầu làm frontend.
 
 ## Thay đổi
 
@@ -10,8 +12,7 @@ SUPERADMIN cần quản lý tài khoản thuộc mọi tenant để hỗ trợ v
 - Danh sách user phân trang theo trang; tìm tên hoặc email; lọc tenant_id, trạng thái, khoảng ngày tạo và ngày cập nhật; mặc định created_at giảm dần, tiếp đến id giảm dần.
 - Chỉ user không phải ADMIN được chuyển tenant. Khi tạo, chuyển vào hoặc khôi phục, tenant đích phải ACTIVE, có đăng ký ACTIVE và đủ hạn mức gói; số user tính hạn mức gồm ACTIVE và INACTIVE, kể cả ADMIN.
 - Mỗi tenant có tối đa một ADMIN ACTIVE; kiểm tra khi tạo, đổi role, kích hoạt và khôi phục, kể cả các request đồng thời.
-- Thêm GET /api/v1/tenants/active phân trang cursor, chỉ lấy tenant ACTIVE, tối đa 100 bản ghi mỗi lần; bộ chọn tenant của module user dùng API này.
-- Thêm màn hình quản lý user trong khu vực SUPERADMIN với các thao tác và bộ lọc tương ứng.
+- Thêm GET /api/v1/tenants/active phân trang cursor, chỉ lấy tenant ACTIVE, tối đa 100 bản ghi mỗi lần.
 
 ## Khả năng
 
@@ -28,6 +29,5 @@ Không có spec chính trong openspec/specs ở thời điểm lập đề xuấ
 
 - Backend: module platform/users mới, module tenants hiện có, phân quyền SUPERADMIN dùng chung, cache identity của auth và Swagger; dùng NestJS, Prisma, PostgreSQL, Redis và argon2 sẵn có.
 - Database: dùng bảng users, roles, tenants, tenant_registrations, packages; bổ sung cơ chế ràng buộc một ADMIN ACTIVE và đồng bộ kiểm tra hạn mức. Migration không tự sửa role/trạng thái dữ liệu cũ khi phát hiện xung đột.
-- Frontend: feature users, route/menu SUPERADMIN, bộ chọn tenant cursor; dùng client API và component UI hiện có. Không đổi hợp đồng API hoặc state của feature cũ.
 - Phối hợp với luồng kích hoạt và đổi gói hiện có để tránh request đồng thời phá vỡ ràng buộc. Change auto-downgrade-expired-pro chưa triển khai; giữ ngoại lệ hạ tự động cho phép tenant đang vượt hạn mức, nhưng chặn các thao tác tăng số user trong module mới.
 - Không thêm quản lý tài khoản SUPERADMIN, xóa cứng, email mời user, ép đổi mật khẩu lần đầu, hay cơ chế thu hồi toàn bộ session mới trong change này.

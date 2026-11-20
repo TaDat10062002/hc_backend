@@ -11,6 +11,7 @@ import { SystemPermissionsModule } from './modules/platform/system-permissions/s
 import { PackagesModule } from './modules/platform/packages/packages.module.js';
 import { TenantsModule } from './modules/platform/tenants/tenants.module.js';
 import { TenantRegistrationsModule } from './modules/platform/tenant-registrations/tenant-registrations.module.js';
+import { UsersModule } from './modules/platform/users/users.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -20,6 +21,7 @@ import { TenantRegistrationsModule } from './modules/platform/tenant-registratio
     PackagesModule,
     TenantsModule,
     TenantRegistrationsModule,
+    UsersModule,
   ],
   controllers: [AppController],
   providers: [

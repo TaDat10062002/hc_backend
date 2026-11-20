@@ -236,7 +236,7 @@ export class TenantRegistrationsService {
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
         throw new ConflictException(
-          'Admin email or tenant permission already exists.',
+          'Admin email, ACTIVE tenant ADMIN or tenant permission already exists.',
         );
       throw error;
     }

@@ -243,7 +243,7 @@ export class TenantRegistrationsController {
   @ApiBadRequestResponse({ description: 'Invalid ID, timestamps, or body.' })
   @ApiNotFoundResponse({ description: 'Tenant registration not found.' })
   @ApiConflictResponse({
-    description: 'Registration already active or admin email already used.',
+    description: 'Registration already active, admin email already used, or tenant already has an ACTIVE ADMIN.',
   })
   @ResponseMessage('Tenant registration activated successfully')
   activate(

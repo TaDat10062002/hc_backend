@@ -31,6 +31,7 @@ import { BulkDeleteDto } from '../../../common/dto/bulk-delete.dto.js';
 import {
   CreateTenantDto,
   ListTenantsQueryDto,
+  ListActiveTenantsQueryDto,
   UpdateTenantDto,
   UpdateTenantStatusDto,
 } from './dto/tenant.dto.js';
@@ -112,6 +113,18 @@ export class TenantsController {
   @ResponseMessage('Tenants retrieved successfully')
   list(@Req() request: Request, @Query() query: ListTenantsQueryDto) {
     return this.tenants.list(request.session?.userId, query);
+  }
+
+  @Get('active')
+  @ApiOperation({ summary: 'List ACTIVE tenants using a microsecond-precision cursor' })
+  @ApiOkResponse({
+    description: 'ACTIVE tenants only; package eligibility is checked by user write APIs. No total count.',
+    content: response('Active tenants retrieved successfully', { items: [tenantExample], nextCursor: null, hasMore: false }),
+  })
+  @ApiBadRequestResponse({ description: 'Invalid cursor, unsupported query, or limit outside 1–100.' })
+  @ResponseMessage('Active tenants retrieved successfully')
+  listActive(@Req() request: Request, @Query() query: ListActiveTenantsQueryDto) {
+    return this.tenants.listActive(request.session?.userId, query);
   }
 
   @Get(':id')

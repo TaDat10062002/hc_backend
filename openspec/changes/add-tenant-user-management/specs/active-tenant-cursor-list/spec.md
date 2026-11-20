@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Cung cấp danh sách tenant đang hoạt động có thể tải tiếp bằng cursor để SUPERADMIN lựa chọn tenant trong module quản lý user, kể cả tenant ngoài 100 bản ghi đầu tiên.
+Cung cấp danh sách tenant đang hoạt động có thể tải tiếp bằng cursor qua API cho SUPERADMIN truy vấn tenant trong module quản lý user, kể cả tenant ngoài 100 bản ghi đầu tiên.
 
 ## ADDED Requirements
 
@@ -51,8 +51,8 @@ limit MUST là số nguyên từ 1 đến 100. Cursor MUST được kiểm tra c
 - **THEN** API trả 400 với thông báo tham số không hợp lệ
 
 ### Requirement: Danh sách ACTIVE không bảo đảm điều kiện gói
-API MUST chỉ lọc trạng thái tenant, không loại tenant ACTIVE vì thiếu đăng ký hoặc đăng ký PENDING. Việc chọn một tenant MUST không thay thế kiểm tra đăng ký gói và hạn mức tại API tạo, chuyển hoặc khôi phục user.
+API MUST chỉ lọc trạng thái tenant, không loại tenant ACTIVE vì thiếu đăng ký hoặc đăng ký PENDING. Tenant được trả về trong danh sách MUST vẫn chịu kiểm tra đăng ký gói và hạn mức tại API tạo, chuyển hoặc khôi phục user.
 
-#### Scenario: Chọn tenant chưa có gói ACTIVE
-- **WHEN** tenant ACTIVE có đăng ký PENDING xuất hiện trong bộ chọn và được gửi để tạo user
+#### Scenario: Tenant ACTIVE chưa có gói ACTIVE
+- **WHEN** API danh sách trả tenant ACTIVE có đăng ký PENDING và API tạo user nhận tenant_id đó
 - **THEN** danh sách vẫn hợp lệ nhưng API tạo user từ chối theo quy tắc điều kiện tiếp nhận

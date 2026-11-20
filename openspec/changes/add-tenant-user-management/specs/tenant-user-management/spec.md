@@ -164,14 +164,3 @@ Các thao tác MUST không tạo hai ADMIN ACTIVE hoặc vượt suất do reque
 #### Scenario: Hai ADMIN cùng được kích hoạt
 - **WHEN** hai request cùng làm ADMIN khác nhau trở thành ACTIVE trong một tenant
 - **THEN** tối đa một ADMIN ACTIVE sau khi hoàn tất
-
-### Requirement: Giao diện quản lý user cho SUPERADMIN
-Khu vực SUPERADMIN MUST có trang quản lý user với danh sách, phân trang, mọi bộ lọc đã nêu, form tạo/sửa thông tin và role, chuyển tenant cho user không phải ADMIN, đổi trạng thái, xóa mềm, khôi phục và đặt lại mật khẩu. Bộ chọn tenant MUST dùng danh sách ACTIVE cursor và tải tiếp thay vì cố định 100 tenant.
-
-#### Scenario: Phản hồi thao tác
-- **WHEN** người quản trị thực hiện một thao tác ghi
-- **THEN** giao diện ngăn gửi lặp trong khi chờ, hiển thị kết quả/lý do bị từ chối và tải lại dữ liệu sau thành công; xóa, khôi phục và đặt mật khẩu có xác nhận rõ ràng
-
-#### Scenario: Chọn tenant ngoài 100 bản ghi đầu
-- **WHEN** bộ chọn còn hasMore và người dùng tải thêm
-- **THEN** dùng nextCursor lấy phần tiếp theo và giữ lựa chọn hiện tại

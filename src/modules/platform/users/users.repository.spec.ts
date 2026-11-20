@@ -1,0 +1,430 @@
+import { Prisma } from '../../../generated/prisma/client.js';
+import type { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
+import {
+  UsersRepository,
+  tenantUserScope,
+  userSelect,
+} from './users.repository.js';
+
+const id = '11111111-1111-4111-8111-111111111111';
+const tenant = '22222222-2222-4222-8222-222222222222';
+const target = '33333333-3333-4333-8333-333333333333';
+const pkg = '44444444-4444-4444-8444-444444444444';
+const row = () => ({
+  id,
+  tenant_id: tenant,
+  roles: { code: 'EDITOR' },
+  name: 'An',
+  email: 'an@example.com',
+  status: 'ACTIVE',
+  avatar_url: null,
+  created_at: new Date(),
+  updated_at: new Date(),
+});
+const create = {
+  kind: 'create',
+  name: 'An',
+  email: 'an@example.com',
+  tenant_id: tenant,
+  role: 'EDITOR',
+  password_hash: 'test-hash',
+} as const;
+
+describe('UsersRepository (mock transactions; no database)', () => {
+  let current: ReturnType<typeof row> | null;
+  let competingAdmin: { id: string } | null;
+  const tx = {
+    $queryRaw: vi.fn(),
+    users: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      count: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    tenants: { findUnique: vi.fn() },
+    tenant_registrations: { findUnique: vi.fn() },
+    packages: { findUnique: vi.fn() },
+    roles: { findUnique: vi.fn() },
+  };
+  const transaction = vi.fn();
+  const repository = new UsersRepository({
+    ...tx,
+    $transaction: transaction,
+  } as unknown as PrismaService);
+  beforeEach(() => {
+    vi.resetAllMocks();
+    current = row();
+    competingAdmin = null;
+    tx.$queryRaw.mockResolvedValue([]);
+    tx.users.findFirst.mockImplementation(async (args) =>
+      Object.keys(args.select).length === 1 ? competingAdmin : current,
+    );
+    tx.users.count.mockResolvedValue(9);
+    tx.users.create.mockResolvedValue(row());
+    tx.users.update.mockResolvedValue(row());
+    tx.tenants.findUnique.mockResolvedValue({ id: tenant, status: 'ACTIVE' });
+    tx.tenant_registrations.findUnique.mockResolvedValue({
+      status: 'ACTIVE',
+      package_id: pkg,
+    });
+    tx.packages.findUnique.mockResolvedValue({ id: pkg, max_users: 10 });
+    tx.roles.findUnique.mockResolvedValue({ id: 'role-admin' });
+    transaction.mockImplementation(async (callback) =>
+      typeof callback === 'function' ? callback(tx) : Promise.all(callback),
+    );
+  });
+
+  it('limits every read to tenant accounts, retaining null roles while excluding SUPERADMIN', async () => {
+    await repository.findById(id);
+    expect(tx.users.findFirst).toHaveBeenCalledWith({
+      where: { AND: [tenantUserScope, { id }] },
+      select: userSelect,
+    });
+    expect(tenantUserScope).toEqual({
+      tenant_id: { not: null },
+      OR: [
+        { roles: { is: null } },
+        { roles: { is: { code: { not: 'SUPERADMIN' } } } },
+      ],
+    });
+    expect(userSelect).not.toHaveProperty('password_hash');
+  });
+
+  it('shares combined filters for items/count, with stable descending order and offset', async () => {
+    tx.users.findMany.mockResolvedValue([row()]);
+    const filter = { status: 'DELETED' as const, tenant_id: tenant };
+    await repository.list(2, 10, filter);
+    const args = tx.users.findMany.mock.calls[0][0];
+    expect(args).toMatchObject({
+      skip: 10,
+      take: 10,
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+    });
+    expect(tx.users.count).toHaveBeenCalledWith({ where: args.where });
+    expect(args.where.AND).toEqual([tenantUserScope, filter]);
+  });
+
+  it('locks registration, tenants, user, then package before admission checks and write', async () => {
+    await repository.write({ kind: 'update', data: { tenant_id: target } }, id);
+    const sql = tx.$queryRaw.mock.calls.map(([s]) => s.text ?? s.join('?'));
+    expect(sql[0]).toContain('tenant_registrations');
+    expect(sql[1]).toContain('tenants');
+    expect(sql[2]).toContain('users');
+    expect(sql[3]).toContain('packages');
+    expect(tx.$queryRaw.mock.calls[0][0].values).toEqual([tenant, target]);
+    expect(tx.users.count).toHaveBeenCalledWith({
+      where: { tenant_id: target, status: { in: ['ACTIVE', 'INACTIVE'] } },
+    });
+    expect(tx.$queryRaw.mock.invocationCallOrder[3]).toBeLessThan(
+      tx.users.count.mock.invocationCallOrder[0],
+    );
+    expect(tx.users.count.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.users.update.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('creates with one remaining slot, role lookup and only a hash in persisted data', async () => {
+    await repository.write(create);
+    expect(tx.users.create).toHaveBeenCalledWith({
+      data: {
+        name: 'An',
+        email: 'an@example.com',
+        tenant_id: tenant,
+        role_id: 'role-admin',
+        password_hash: 'test-hash',
+        status: 'ACTIVE',
+      },
+      select: userSelect,
+    });
+  });
+
+  it.each(['create', 'transfer', 'restore'] as const)(
+    'rejects %s into a full or over-limit tenant without writing',
+    async (kind) => {
+      if (kind === 'restore') current!.status = 'DELETED';
+      for (const count of [10, 11]) {
+        tx.users.count.mockResolvedValue(count);
+        const op =
+          kind === 'create'
+            ? create
+            : kind === 'transfer'
+              ? { kind: 'update' as const, data: { tenant_id: target } }
+              : { kind: 'restore' as const };
+        await expect(
+          repository.write(op, kind === 'create' ? undefined : id),
+        ).rejects.toThrow('limit');
+      }
+      expect(tx.users.create).not.toHaveBeenCalled();
+      expect(tx.users.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'missing',
+    'INACTIVE',
+    'DELETED',
+    'no-registration',
+    'PENDING',
+    'no-package',
+  ] as const)('rejects admission for %s target', async (state) => {
+    if (state === 'missing') tx.tenants.findUnique.mockResolvedValue(null);
+    if (state === 'INACTIVE' || state === 'DELETED')
+      tx.tenants.findUnique.mockResolvedValue({ status: state });
+    if (state === 'no-registration')
+      tx.tenant_registrations.findUnique.mockResolvedValue(null);
+    if (state === 'PENDING')
+      tx.tenant_registrations.findUnique.mockResolvedValue({
+        status: 'PENDING',
+        package_id: pkg,
+      });
+    if (state === 'no-package') tx.packages.findUnique.mockResolvedValue(null);
+    await expect(repository.write(create)).rejects.toThrow();
+    expect(tx.users.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'INACTIVE'])(
+    'moves an EDITOR %s and checks ADMIN conflicts in the destination when promoted',
+    async (status) => {
+      current!.status = status;
+      await repository.write(
+        { kind: 'update', data: { tenant_id: target, role: 'ADMIN' } },
+        id,
+      );
+      expect(tx.users.update.mock.calls[0][0].data).toMatchObject({
+        tenant_id: target,
+        role_id: 'role-admin',
+      });
+      if (status === 'ACTIVE')
+        expect(tx.users.findFirst).toHaveBeenLastCalledWith({
+          where: {
+            tenant_id: target,
+            status: 'ACTIVE',
+            roles: { is: { code: 'ADMIN' } },
+            id: { not: id },
+          },
+          select: { id: true },
+        });
+    },
+  );
+
+  it('blocks moving an ADMIN even when demoted in the same PATCH', async () => {
+    current!.roles.code = 'ADMIN';
+    await expect(
+      repository.write(
+        { kind: 'update', data: { tenant_id: target, role: 'EDITOR' } },
+        id,
+      ),
+    ).rejects.toThrow('ADMIN cannot change tenant');
+    expect(tx.users.update).not.toHaveBeenCalled();
+  });
+
+  it('does not enforce admission on same-tenant edits or ACTIVE/INACTIVE changes', async () => {
+    tx.users.count.mockResolvedValue(100);
+    tx.tenants.findUnique.mockResolvedValue({ status: 'INACTIVE' });
+    await repository.write(
+      { kind: 'update', data: { tenant_id: tenant, name: 'New' } },
+      id,
+    );
+    await repository.write({ kind: 'status', status: 'INACTIVE' }, id);
+    expect(tx.users.count).not.toHaveBeenCalled();
+    expect(tx.tenants.findUnique).not.toHaveBeenCalled();
+    expect(tx.users.update.mock.calls[0][0].data).toEqual({
+      tenant_id: tenant,
+      name: 'New',
+      updated_at: expect.any(Date),
+    });
+  });
+
+  it.each(['create', 'promote', 'activate', 'restore'] as const)(
+    'rejects a competing ACTIVE ADMIN on %s',
+    async (kind) => {
+      competingAdmin = { id: 'other' };
+      current!.roles.code = 'ADMIN';
+      if (kind === 'activate') current!.status = 'INACTIVE';
+      if (kind === 'restore') current!.status = 'DELETED';
+      const op =
+        kind === 'create'
+          ? { ...create, role: 'ADMIN' as const }
+          : kind === 'promote'
+            ? { kind: 'update' as const, data: { role: 'ADMIN' as const } }
+            : kind === 'activate'
+              ? { kind: 'status' as const, status: 'ACTIVE' as const }
+              : { kind: 'restore' as const };
+      await expect(
+        repository.write(op, kind === 'create' ? undefined : id),
+      ).rejects.toThrow('ACTIVE ADMIN');
+      expect(tx.users.create).not.toHaveBeenCalled();
+      expect(tx.users.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('excludes the edited ADMIN itself and permits editing its information', async () => {
+    current!.roles.code = 'ADMIN';
+    await repository.write({ kind: 'update', data: { avatar_url: null } }, id);
+    expect(tx.users.findFirst).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { not: id } }),
+      }),
+    );
+    expect(tx.users.update.mock.calls[0][0].data).toEqual({
+      avatar_url: null,
+      updated_at: expect.any(Date),
+    });
+  });
+
+  it.each(['update', 'status', 'delete', 'password'] as const)(
+    'rejects %s on DELETED',
+    async (kind) => {
+      current!.status = 'DELETED';
+      const op =
+        kind === 'update'
+          ? { kind, data: { name: 'New' } }
+          : kind === 'status'
+            ? { kind, status: 'ACTIVE' as const }
+            : kind === 'password'
+              ? { kind, password_hash: 'hash' }
+              : { kind };
+      await expect(repository.write(op, id)).rejects.toThrow('status');
+      expect(tx.users.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('soft deletes with an updated timestamp, keeps links, and restores only DELETED to ACTIVE', async () => {
+    await repository.write({ kind: 'delete' }, id);
+    expect(tx.users.update.mock.calls[0][0].data).toEqual({
+      status: 'DELETED',
+      updated_at: expect.any(Date),
+    });
+    await expect(repository.write({ kind: 'restore' }, id)).rejects.toThrow(
+      'status',
+    );
+    current!.status = 'DELETED';
+    await repository.write({ kind: 'restore' }, id);
+    expect(tx.users.update.mock.lastCall?.[0].data).toEqual({
+      status: 'ACTIVE',
+      updated_at: expect.any(Date),
+    });
+  });
+
+  it('rejects missing/out-of-scope users before acquiring locks', async () => {
+    current = null;
+    await expect(repository.write({ kind: 'restore' }, id)).rejects.toThrow(
+      'User not found',
+    );
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('changes password only for non-deleted users without changing status, role or tenant', async () => {
+    current!.status = 'INACTIVE';
+    await repository.write({ kind: 'password', password_hash: 'hash' }, id);
+    expect(tx.users.update.mock.calls[0][0].data).toEqual({
+      password_hash: 'hash',
+      updated_at: expect.any(Date),
+    });
+  });
+
+  it('rolls back and retries with refreshed tenants when the user moved before locking', async () => {
+    const moved = { ...row(), tenant_id: target };
+    tx.users.findFirst
+      .mockResolvedValueOnce(row())
+      .mockResolvedValueOnce(moved)
+      .mockResolvedValue(moved);
+    await repository.write({ kind: 'status', status: 'INACTIVE' }, id);
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(tx.$queryRaw.mock.calls[3][0].values).toEqual([target]);
+    expect(tx.users.update).toHaveBeenCalledOnce();
+  });
+
+  it('bounds transaction-conflict retries', async () => {
+    transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('conflict', {
+        code: 'P2034',
+        clientVersion: '7',
+      }),
+    );
+    await expect(repository.write(create)).rejects.toThrow('concurrently');
+    expect(transaction).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['create', 'transfer', 'restore'] as const)(
+    'rechecks the last slot for two queued %s requests (mock scheduling only)',
+    async (kind) => {
+      if (kind === 'restore') current!.status = 'DELETED';
+      let occupied = 9;
+      let queue = Promise.resolve();
+      transaction.mockImplementation((callback) => {
+        const result = queue.then(() => callback(tx));
+        queue = result.then(
+          () => undefined,
+          () => undefined,
+        );
+        return result;
+      });
+      tx.users.count.mockImplementation(async () => occupied);
+      tx.users.create.mockImplementation(async () => {
+        occupied++;
+        return row();
+      });
+      tx.users.update.mockImplementation(async () => {
+        occupied++;
+        return row();
+      });
+      const op =
+        kind === 'create'
+          ? create
+          : kind === 'transfer'
+            ? { kind: 'update' as const, data: { tenant_id: target } }
+            : { kind: 'restore' as const };
+      const results = await Promise.allSettled([
+        repository.write(op, kind === 'create' ? undefined : id),
+        repository.write(op, kind === 'create' ? undefined : id),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+      expect((results[1] as PromiseRejectedResult).reason.getStatus()).toBe(
+        409,
+      );
+      expect(occupied).toBe(10);
+    },
+  );
+
+  it.each(['create', 'promote', 'activate', 'restore'] as const)(
+    'rechecks ADMIN on two queued %s requests (mock scheduling only)',
+    async (kind) => {
+      current!.roles.code = 'ADMIN';
+      if (kind === 'restore') current!.status = 'DELETED';
+      if (kind === 'activate') current!.status = 'INACTIVE';
+      let queue = Promise.resolve();
+      transaction.mockImplementation((callback) => {
+        const result = queue.then(() => callback(tx));
+        queue = result.then(
+          () => undefined,
+          () => undefined,
+        );
+        return result;
+      });
+      const save = async () => {
+        competingAdmin = { id: 'saved-admin' };
+        return row();
+      };
+      tx.users.create.mockImplementation(save);
+      tx.users.update.mockImplementation(save);
+      const op =
+        kind === 'create'
+          ? { ...create, role: 'ADMIN' as const }
+          : kind === 'promote'
+            ? { kind: 'update' as const, data: { role: 'ADMIN' as const } }
+            : kind === 'activate'
+              ? { kind: 'status' as const, status: 'ACTIVE' as const }
+              : { kind: 'restore' as const };
+      const results = await Promise.allSettled([
+        repository.write(op, kind === 'create' ? undefined : id),
+        repository.write(op, kind === 'create' ? undefined : id),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+      expect((results[1] as PromiseRejectedResult).reason.getStatus()).toBe(
+        409,
+      );
+    },
+  );
+});

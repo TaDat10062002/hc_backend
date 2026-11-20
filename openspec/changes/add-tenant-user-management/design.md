@@ -2,11 +2,11 @@
 
 ## Bối cảnh
 
-Xem proposal.md về mục đích và hai spec trong specs/ về hợp đồng. Backend đã có SuperadminAuthService, response envelope, argon2 và cache auth:identity:<userId> với TTL 60 giây. users đã có tenant_id, role_id, avatar_url, status và timestamp; email được chuẩn hóa bằng check constraint và unique toàn bảng. Chưa có module users. Tenant có một đăng ký duy nhất, tham chiếu packages.max_users. Luồng đổi gói hiện khóa hàng tenant_registrations; hạ gói thủ công đếm ACTIVE và INACTIVE. Frontend có feature tenants làm mẫu nhưng chưa có route users.
+Xem proposal.md về mục đích và hai spec trong specs/ về hợp đồng. Backend đã có SuperadminAuthService, response envelope, argon2 và cache auth:identity:<userId> với TTL 60 giây. users đã có tenant_id, role_id, avatar_url, status và timestamp; email được chuẩn hóa bằng check constraint và unique toàn bảng. Chưa có module users. Tenant có một đăng ký duy nhất, tham chiếu packages.max_users. Luồng đổi gói hiện khóa hàng tenant_registrations; hạ gói thủ công đếm ACTIVE và INACTIVE.
 
 ## Mục tiêu / Ngoài phạm vi
 
-**Mục tiêu:** tách module platform/users theo controller/service/repository/DTO hiện có; đặt quyết định nghiệp vụ ở server; bảo vệ tính nguyên tử khi nhiều thao tác user hoặc đổi gói cùng diễn ra. Feature frontend mới nằm tại ../frontend/src/features/users với components, hooks, services, types.
+**Mục tiêu:** tách module platform/users theo controller/service/repository/DTO hiện có; đặt quyết định nghiệp vụ ở server; bảo vệ tính nguyên tử khi nhiều thao tác user hoặc đổi gói cùng diễn ra.
 
 **Ngoài phạm vi:** không đổi hành vi đăng nhập, session hoặc API của feature cũ; không thêm hệ thống quản lý role, tự tạo gói, gửi mật khẩu qua email, xóa cứng hay tính lại user cũ khi tenant mất ACTIVE. Chỉ các thay đổi được nêu ở đây thuộc change này.
 
@@ -50,7 +50,7 @@ Luồng kích hoạt đăng ký hiện có khóa đăng ký trước tạo ADMIN
 
 Dùng cùng where cho items/count; search là OR name/email contains không phân biệt hoa thường, kết hợp AND với status, tenant và các khoảng ngày. Mặc định loại DELETED. Dùng orderBy created_at desc, id desc và phân trang offset giống module tenants.
 
-Ngày nhận YYYY-MM-DD, kiểm tra ngày lịch thực; chuyển đầu ngày giờ Việt Nam sang UTC, dùng gte cho cận đầu và lt đầu ngày kế tiếp cho cận cuối. Không dùng 23:59:59.999 vì database có microsecond. Giữ giao diện createdAt/updatedAt như API hiện có, còn tên cột database vẫn snake_case. Thêm index phục vụ tenant/status và created_at/id; không thêm công cụ tìm kiếm hoặc thư viện mới ở giai đoạn này.
+Ngày nhận YYYY-MM-DD, kiểm tra ngày lịch thực; chuyển đầu ngày giờ Việt Nam sang UTC, dùng gte cho cận đầu và lt đầu ngày kế tiếp cho cận cuối. Không dùng 23:59:59.999 vì database có microsecond. Giữ tên trường createdAt/updatedAt như API hiện có, còn tên cột database vẫn snake_case. Thêm index phục vụ tenant/status và created_at/id; không thêm công cụ tìm kiếm hoặc thư viện mới ở giai đoạn này.
 
 ### 4. Cursor tenant ACTIVE
 
@@ -66,18 +66,10 @@ Không cache endpoint cursor ban đầu để lọc ACTIVE theo trạng thái hi
 
 Sau thay đổi name/email/avatar/role/tenant/status hoặc khôi phục, xóa auth:identity:<userId> sau commit để lần /me kế tiếp đọc lại dữ liệu. Không tạo cache danh sách user mới. Lỗi Redis sau commit không được báo như thể database đã rollback: ghi nhận lỗi không chứa thông tin nhạy cảm và cho cache cũ hết hạn tối đa 60 giây theo chính sách hiện tại; việc ghi user vẫn thành công. Không hứa thu hồi tức thời các session hoặc request đã đang chạy.
 
-### 6. Frontend
-
-Tạo feature users độc lập, route /users và mục menu trong khu vực SUPERADMIN; tái sử dụng component UI, API client, xử lý lỗi và mẫu trang tenants. Chỉ thêm service/hook/state cho feature mới; không thay logic API/state của feature tenants hoặc registrations.
-
-Bộ lọc user reset về trang 1 khi thay đổi; hiển thị các trạng thái, ngày tạo/cập nhật và tenant. Form tạo/sửa có tên, email, avatar khi sửa, role, tenant và mật khẩu ban đầu khi tạo. Bộ chọn tenant dùng /tenants/active với nút tải thêm, nối items và loại trùng ID; thay bộ lọc/dỡ component hủy request cũ. Khi sửa user thuộc tenant không ACTIVE, vẫn hiển thị tenant hiện tại từ chi tiết như lựa chọn đang lưu, còn các tenant đích chỉ từ API ACTIVE. ADMIN không được đổi tenant trên UI và server vẫn kiểm tra độc lập.
-
-Các thao tác xóa, khôi phục, đổi trạng thái và mật khẩu dùng xác nhận/feedback phù hợp. Làm sạch trường mật khẩu khi đóng dialog; không lưu trong localStorage. Khi nhận 409, hiển thị thông báo nghiệp vụ từ server và giữ form để sửa. Không suy ra hạn mức chỉ từ danh sách cursor vì không có thông tin gói trong endpoint này.
-
 ## Rủi ro / Đánh đổi
 
 - [Dữ liệu cũ có nhiều ADMIN ACTIVE] → Kiểm tra trước migration, dừng và báo xung đột; không tự sửa dữ liệu nghiệp vụ.
-- [Đua với đổi gói hoặc kích hoạt] → Dùng khóa đăng ký chung, unique index và kiểm thử PostgreSQL với kết nối độc lập; mock đơn lẻ không chứng minh được an toàn đồng thời.
+- [Đua với đổi gói hoặc kích hoạt] → Dùng khóa đăng ký chung, unique index và kiểm thử PostgreSQL với kết nối độc lập; mock đơn lẻ không chứng minh được an toàn đồng thời. Theo yêu cầu người dùng, change này không chạy test database hoặc Docker; chỉ kiểm tra bằng unit test và ghi nhận giới hạn kiểm chứng này.
 - [RLS hoặc quyền database chặn index/truy vấn] → Kiểm tra quyền trên môi trường triển khai, không tắt RLS.
 - [Index predicate phụ thuộc UUID ADMIN] → Tra UUID tại migration và giữ role hiện có; nếu vận hành thay role phải cập nhật index cùng migration tương ứng.
 - [Cursor thời gian bị làm tròn] → Giữ độ chính xác microsecond trong payload và test các hàng khác nhau dưới một mili giây.
@@ -88,5 +80,5 @@ Các thao tác xóa, khôi phục, đổi trạng thái và mật khẩu dùng x
 1. Chạy truy vấn kiểm tra trùng ADMIN ACTIVE và sự tồn tại role ADMIN; xử lý dữ liệu xung đột bằng quyết định vận hành riêng nếu có.
 2. Áp dụng migration index và index truy vấn, không thay role/status dữ liệu cũ. Kiểm tra RLS/quyền và chạy Prisma generate/validate.
 3. Triển khai backend users và cursor, cập nhật Swagger; xác minh API tenants/auth cũ giữ hợp đồng.
-4. Triển khai frontend users sau khi backend sẵn sàng. Kiểm tra với tenant có hơn 100 lựa chọn, tenant thiếu gói và gói đã đầy.
-5. Rollback giao diện/backend về bản trước nếu cần; dữ liệu user đã tạo/sửa không tự đảo ngược. Chỉ bỏ index mới bằng migration rollback có kiểm soát nếu thật sự cần, không xóa user hoặc role.
+4. Kiểm tra API với hơn 100 tenant ACTIVE, tenant thiếu gói và gói đã đầy.
+5. Rollback backend về bản trước nếu cần; dữ liệu user đã tạo/sửa không tự đảo ngược. Chỉ bỏ index mới bằng migration rollback có kiểm soát nếu thật sự cần, không xóa user hoặc role.

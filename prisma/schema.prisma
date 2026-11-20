@@ -40,6 +40,8 @@ model users {
   tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([id, tenant_id])
+  @@index([tenant_id, status], map: "users_tenant_id_status_idx")
+  @@index([created_at(sort: Desc), id(sort: Desc)], map: "users_created_at_id_idx")
 }
 
 model roles {

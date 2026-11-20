@@ -1,0 +1,231 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiConflictResponse,
+  ApiCookieAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import type { Request } from 'express';
+import { ResponseMessage } from '../../../common/response/response-message.decorator.js';
+import {
+  CreateUserDto,
+  ListUsersQueryDto,
+  UpdateUserDto,
+  UserPasswordDto,
+  UserStatusDto,
+} from './dto/user.dto.js';
+import { UsersService } from './users.service.js';
+
+const user = {
+  id: '22222222-2222-4222-8222-222222222222',
+  name: 'Nguyễn An',
+  email: 'an@example.com',
+  avatar_url: null,
+  tenant_id: '33333333-3333-4333-8333-333333333333',
+  role: 'EDITOR',
+  status: 'ACTIVE',
+  createdAt: '2026-11-20T00:00:00Z',
+  updatedAt: '2026-11-20T00:00:00Z',
+};
+const response = (data: unknown) => ({
+  'application/json': {
+    example: { success: true, message: 'Users request completed', data },
+  },
+});
+
+@Controller('users')
+@ApiTags('Tenant users')
+@ApiCookieAuth('helpcenter.sid')
+@ApiUnauthorizedResponse({
+  description: 'Missing/invalid session or inactive account.',
+})
+@ApiForbiddenResponse({ description: 'Requires ACTIVE SUPERADMIN.' })
+@ApiBadRequestResponse({
+  description:
+    'Invalid input, unknown fields, invalid date/range, role or pagination.',
+  content: {
+    'application/json': {
+      example: {
+        success: false,
+        data: null,
+        message: 'Invalid page or limit.',
+      },
+    },
+  },
+})
+@ApiNotFoundResponse({
+  description:
+    'User is missing or outside tenant-user scope; target tenant is missing.',
+  content: {
+    'application/json': {
+      example: { success: false, data: null, message: 'User not found.' },
+    },
+  },
+})
+@ApiConflictResponse({
+  description:
+    'Email taken, invalid lifecycle state, tenant/package not eligible, user limit or ACTIVE ADMIN conflict; no partial write.',
+  content: {
+    'application/json': {
+      examples: {
+        email: {
+          value: {
+            success: false,
+            data: null,
+            message: 'User email already exists.',
+          },
+        },
+        capacity: {
+          value: {
+            success: false,
+            data: null,
+            message: 'Tenant user limit reached.',
+          },
+        },
+        admin: {
+          value: {
+            success: false,
+            data: null,
+            message: 'Tenant already has an ACTIVE ADMIN.',
+          },
+        },
+      },
+    },
+  },
+})
+export class UsersController {
+  constructor(private readonly users: UsersService) {}
+
+  @Get()
+  @ApiOperation({
+    summary: 'List tenant users across tenants',
+    description:
+      'Name/email case-insensitive search, AND filters, Vietnam calendar date ranges; created_at DESC/id DESC. Excludes DELETED by default.',
+  })
+  @ApiOkResponse({
+    content: response({
+      items: [user],
+      pagination: {
+        page: 1,
+        limit: 10,
+        total: 1,
+        totalPages: 1,
+        hasPrevious: false,
+        hasNext: false,
+      },
+    }),
+  })
+  @ResponseMessage('Users retrieved successfully')
+  list(@Req() req: Request, @Query() query: ListUsersQueryDto) {
+    return this.users.list(req.session?.userId, query);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get tenant user details, including DELETED' })
+  @ApiOkResponse({ content: response(user) })
+  @ResponseMessage('User retrieved successfully')
+  findOne(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.users.findOne(req.session?.userId, id);
+  }
+
+  @Post()
+  @ApiOperation({
+    summary: 'Create an ACTIVE tenant user',
+    description:
+      'Target tenant and registration must be ACTIVE, package must exist, capacity must be available. Email is globally unique including DELETED users.',
+  })
+  @ApiCreatedResponse({ content: response(user) })
+  @ResponseMessage('User created successfully')
+  create(@Req() req: Request, @Body() dto: CreateUserDto) {
+    return this.users.create(req.session?.userId, dto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary: 'Partially update user information, role or tenant',
+    description:
+      'ADMIN cannot change tenant even when demoted in the same request. Null avatar_url clears it. Omitted fields are preserved. DELETED users cannot be updated.',
+  })
+  @ApiOkResponse({ content: response(user) })
+  @ResponseMessage('User updated successfully')
+  update(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.users.update(req.session?.userId, id, dto);
+  }
+
+  @Patch(':id/status')
+  @ApiOperation({
+    summary: 'Set ACTIVE or INACTIVE on a non-deleted tenant user',
+  })
+  @ApiOkResponse({ content: response({ ...user, status: 'INACTIVE' }) })
+  @ResponseMessage('User status updated successfully')
+  setStatus(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UserStatusDto,
+  ) {
+    return this.users.setStatus(req.session?.userId, id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Soft-delete a user, preserving linked data and releasing capacity',
+  })
+  @ApiOkResponse({ content: response({ ...user, status: 'DELETED' }) })
+  @ResponseMessage('User deleted successfully')
+  delete(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.users.delete(req.session?.userId, id);
+  }
+
+  @Post(':id/restore')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Restore a DELETED user to ACTIVE',
+    description:
+      'Retains tenant/role. Checks target eligibility, ACTIVE+INACTIVE capacity and unique ACTIVE ADMIN; all failures leave DELETED unchanged.',
+  })
+  @ApiOkResponse({ content: response(user) })
+  @ResponseMessage('User restored successfully')
+  restore(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.users.restore(req.session?.userId, id);
+  }
+
+  @Patch(':id/password')
+  @ApiOperation({
+    summary: 'Set a tenant user password directly',
+    description:
+      'Requires 10–128 characters, no old password. ACTIVE/INACTIVE only. Existing sessions are not revoked; the new password applies to subsequent sign-ins.',
+  })
+  @ApiOkResponse({ content: response({ success: true }) })
+  @ResponseMessage('User password updated successfully')
+  password(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UserPasswordDto,
+  ) {
+    return this.users.password(req.session?.userId, id, dto);
+  }
+}

@@ -21,6 +21,23 @@ describe('TenantsRepository', () => {
     updateMany.mockReset().mockResolvedValue({ count: 1 });
   });
 
+  it('lists active tenants using a database cursor and fetches the next-page sentinel', async () => {
+    await repository.listActive(10);
+    expect(findMany).toHaveBeenLastCalledWith({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: 11,
+    });
+    await repository.listActive(10, { v: 1, t: '2026-11-20T00:00:00.123456Z', id });
+    expect(findMany).toHaveBeenLastCalledWith({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      cursor: { id },
+      skip: 1,
+      take: 11,
+    });
+  });
+
   it('bulk marks only selected non-deleted tenants as DELETED in one query', async () => {
     await expect(repository.markDeletedMany([id])).resolves.toEqual({ count: 1 });
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({

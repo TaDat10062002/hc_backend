@@ -1,16 +1,26 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, type tenant_status } from '../../../generated/prisma/client.js';
+import {
+  Prisma,
+  type tenant_status,
+} from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
+import type { TenantCursor } from './tenant-cursor.js';
 
 @Injectable()
 export class TenantsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(data: {
-    name: string;
-    email: string;
-    slug: string;
-  }) {
+  listActive(limit: number, cursor?: TenantCursor) {
+    return this.prisma.tenants.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      // Resolve the timestamp in the database to preserve microsecond precision.
+      ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}),
+      take: limit + 1,
+    });
+  }
+
+  create(data: { name: string; email: string; slug: string }) {
     return this.prisma.tenants.create({
       data: {
         name: data.name,

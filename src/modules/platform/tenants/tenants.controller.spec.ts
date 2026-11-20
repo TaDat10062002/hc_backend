@@ -1,4 +1,4 @@
-import { BadRequestException, ValidationPipe, type INestApplication } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException, ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -38,10 +38,40 @@ describe('Tenants API', () => {
     },
   };
   const repository = {
+    listActive: vi.fn(),
     create: vi.fn(), findById: vi.fn(), list: vi.fn(),
     update: vi.fn(), setStatus: vi.fn(), markDeletedMany: vi.fn(),
   };
   const api = () => request(app.getHttpServer());
+
+  it('serves the static ACTIVE route, follows exact cursors and does not cache pages', async () => {
+    const item = row({ created_at: new Date('2026-11-20T00:00:00.123Z') });
+    repository.listActive.mockResolvedValueOnce([item, row()]).mockResolvedValueOnce([item]).mockResolvedValueOnce([]);
+    const first = await api().get('/api/v1/tenants/active?limit=1').expect(200);
+    expect(first.body.data.hasMore).toBe(true);
+    expect(first.body.data.items[0]).not.toHaveProperty('cursor_time');
+    const token = first.body.data.nextCursor;
+    const second = await api().get('/api/v1/tenants/active').query({ limit: 1, cursor: token }).expect(200);
+    expect(repository.listActive).toHaveBeenLastCalledWith(1, { v: 1, t: '2026-11-20T00:00:00.123000Z', id });
+    expect(second.body.data.nextCursor).toBeNull();
+    expect(second.body.data.hasMore).toBe(false);
+    const empty = await api().get('/api/v1/tenants/active').expect(200);
+    expect(empty.body.data).toEqual({ items: [], nextCursor: null, hasMore: false });
+    expect(redis.client.get).not.toHaveBeenCalled();
+  });
+
+  it.each(['limit=0', 'limit=101', 'limit=abc', 'cursor=bad', 'cursor=', 'status=ACTIVE', 'limit=1&limit=2'])('rejects invalid active query %s', async (query) => {
+    await api().get(`/api/v1/tenants/active?${query}`).expect(400);
+    expect(repository.listActive).not.toHaveBeenCalled();
+  });
+
+  it('enforces authorization on the static cursor route', async () => {
+    auth.authorize.mockRejectedValueOnce(new UnauthorizedException());
+    await api().get('/api/v1/tenants/active').expect(401);
+    auth.authorize.mockRejectedValueOnce(new ForbiddenException());
+    await api().get('/api/v1/tenants/active').expect(403);
+    expect(repository.listActive).not.toHaveBeenCalled();
+  });
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -136,7 +166,7 @@ describe('Tenants API', () => {
   it('documents all tenant routes and response examples', () => {
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     const paths = document.paths;
-    expect(Object.keys(paths).filter((path) => path.startsWith('/api/v1/tenants'))).toHaveLength(5);
+    expect(Object.keys(paths).filter((path) => path.startsWith('/api/v1/tenants'))).toHaveLength(6);
     expect(paths['/api/v1/tenants']?.post?.responses?.['201']).toBeDefined();
     expect(paths['/api/v1/tenants']?.get?.responses?.['200']).toBeDefined();
     expect(paths['/api/v1/tenants/{id}']?.put?.responses?.['200']).toBeDefined();
