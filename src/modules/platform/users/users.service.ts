@@ -153,6 +153,8 @@ export class UsersService {
             : 'User email already exists.',
         );
       }
+
+      console.log(error);
       if (error instanceof HttpException) throw error;
       // Prisma errors can include the write arguments (including password_hash).
       // Do not pass them to the application's logging exception filter.
