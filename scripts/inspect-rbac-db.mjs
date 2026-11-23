@@ -14,15 +14,30 @@ try {
     triggers: `SELECT event_object_table, trigger_name, action_timing, event_manipulation, action_statement FROM information_schema.triggers WHERE trigger_schema=current_schema() ORDER BY event_object_table, trigger_name`,
   };
   for (const [name, query] of Object.entries(queries)) {
-    console.log(JSON.stringify({ name, rows: (await client.query(query)).rows }));
+    console.log(
+      JSON.stringify({ name, rows: (await client.query(query)).rows }),
+    );
   }
-  const exists = await client.query("SELECT to_regclass('_prisma_migrations') IS NOT NULL AS present");
+  const exists = await client.query(
+    "SELECT to_regclass('_prisma_migrations') IS NOT NULL AS present",
+  );
   if (exists.rows[0].present) {
-    console.log(JSON.stringify({ name: 'migrations', rows: (await client.query('SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations ORDER BY started_at')).rows }));
+    console.log(
+      JSON.stringify({
+        name: 'migrations',
+        rows: (
+          await client.query(
+            'SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations ORDER BY started_at',
+          )
+        ).rows,
+      }),
+    );
   }
   await client.query('ROLLBACK');
 } catch (error) {
-  console.error(`Database metadata inspection failed: ${error.code ?? 'connection error'}`);
+  console.error(
+    `Database metadata inspection failed: ${error.code ?? 'connection error'}`,
+  );
   process.exitCode = 1;
 } finally {
   await client.end().catch(() => {});

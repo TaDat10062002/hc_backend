@@ -1,6 +1,7 @@
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -10,16 +11,18 @@ datasource db {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model tenants {
-  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name       String
-  email      String        @unique(map: "tenants_email_unique")
-  slug       String        @unique(map: "tenants_slug_unique")
-  status     tenant_status @default(ACTIVE)
-  created_at DateTime      @default(now()) @db.Timestamptz(6)
-  updated_at DateTime      @default(now()) @db.Timestamptz(6)
-  users      users[]
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                 String
+  slug                 String                @unique(map: "tenants_slug_unique")
+  status               tenant_status         @default(ACTIVE)
+  created_at           DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime              @default(now()) @db.Timestamptz(6)
+  email                String                @unique(map: "tenants_email_unique")
+  tenant_permissions   tenant_permissions[]
   tenant_registrations tenant_registrations?
-  tenant_permissions tenant_permissions[]
+  users                users?
+
+  @@index([created_at(sort: Desc), id(sort: Desc)], map: "tenants_active_created_at_id_idx", where: raw("(status = 'ACTIVE'::tenant_status)"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -33,15 +36,15 @@ model users {
   email_verified_at DateTime?   @db.Timestamptz(6)
   created_at        DateTime    @default(now()) @db.Timestamptz(6)
   updated_at        DateTime    @default(now()) @db.Timestamptz(6)
-  tenant_id         String?     @db.Uuid
+  tenant_id         String?     @unique(map: "users_one_active_admin_per_tenant", where: raw("((tenant_id IS NOT NULL) AND (status = 'ACTIVE'::user_status) AND (role_id = 'c920de39-5648-44f0-93c6-1dc72f818d43'::uuid))")) @db.Uuid
   role_id           String?     @db.Uuid
   avatar_url        String?
   roles             roles?      @relation(fields: [role_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([id, tenant_id])
-  @@index([tenant_id, status], map: "users_tenant_id_status_idx")
-  @@index([created_at(sort: Desc), id(sort: Desc)], map: "users_created_at_id_idx")
+  @@index([tenant_id, status])
+  @@index([created_at(sort: Desc), id(sort: Desc)])
 }
 
 model roles {
@@ -53,25 +56,25 @@ model roles {
 }
 
 model system_permissions {
-  code          String @id @db.VarChar(100)
-  name          String @db.VarChar(150)
-  description   String @db.Text
-  group_code    String @db.VarChar(40)
-  display_order Int    @unique
+  code                String                @id @db.VarChar(100)
+  name                String                @db.VarChar(150)
+  description         String
+  group_code          String                @db.VarChar(40)
+  display_order       Int                   @unique
   package_permissions package_permissions[]
 }
 
 /// This table contains a check constraint on max_users, maintained in SQL migrations.
 model packages {
-  id                  String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code                String                @unique @db.VarChar(100)
-  name                String                @db.VarChar(150)
-  description         String?               @db.Text
-  max_users           Int
-  status              package_status        @default(ACTIVE)
-  created_at          DateTime              @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime              @default(now()) @db.Timestamptz(6)
-  package_permissions package_permissions[]
+  id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                 String                 @unique @db.VarChar(100)
+  name                 String                 @db.VarChar(150)
+  description          String?
+  max_users            Int
+  status               package_status         @default(ACTIVE)
+  created_at           DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime               @default(now()) @db.Timestamptz(6)
+  package_permissions  package_permissions[]
   tenant_registrations tenant_registrations[]
 }
 
@@ -80,12 +83,12 @@ model tenant_registrations {
   tenant_id  String                     @unique @db.Uuid
   package_id String                     @db.Uuid
   status     tenant_registration_status @default(PENDING)
-  started_at DateTime?                  @db.Timestamptz(6)
-  ended_at   DateTime?                  @db.Timestamptz(6)
   created_at DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at DateTime                   @default(now()) @db.Timestamptz(6)
-  tenants    tenants                    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  packages   packages                   @relation(fields: [package_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  started_at DateTime?                  @db.Timestamptz(6)
+  ended_at   DateTime?                  @db.Timestamptz(6)
+  packages   packages                   @relation(fields: [package_id], references: [id], onUpdate: NoAction)
+  tenants    tenants                    @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
 }
 
 /// Activation dates are constrained by tenant_registrations_activation_dates_check in SQL migrations.
@@ -93,19 +96,19 @@ model tenant_permissions {
   tenant_id       String  @db.Uuid
   permission_code String  @db.VarChar(100)
   name            String  @db.VarChar(150)
-  description     String  @db.Text
+  description     String
   group_code      String  @db.VarChar(40)
   display_order   Int
-  tenants         tenants @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tenants         tenants @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
 
   @@id([tenant_id, permission_code])
 }
 
 model package_permissions {
-  package_id       String             @db.Uuid
-  permission_code  String             @db.VarChar(100)
-  packages         packages           @relation(fields: [package_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  system_permissions system_permissions @relation(fields: [permission_code], references: [code], onDelete: Restrict, onUpdate: NoAction)
+  package_id         String             @db.Uuid
+  permission_code    String             @db.VarChar(100)
+  packages           packages           @relation(fields: [package_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  system_permissions system_permissions @relation(fields: [permission_code], references: [code], onUpdate: NoAction)
 
   @@id([package_id, permission_code])
 }
