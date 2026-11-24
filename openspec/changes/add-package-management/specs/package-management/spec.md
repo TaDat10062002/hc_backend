@@ -129,3 +129,54 @@ Mỗi gói MUST lưu giới hạn tối đa người dùng của một tenant nh
 #### Scenario: Gán tenant đồng thời với xóa
 - **WHEN** một thao tác gắn tenant vào gói xảy ra đồng thời với yêu cầu xóa gói
 - **THEN** hệ thống không để tồn tại tenant tham chiếu đến gói đã xóa
+
+### Requirement: Mã lỗi nghiệp vụ package ổn định
+Các nhánh lỗi nghiệp vụ hiện có của module package MUST bổ sung trường chuỗi `code` ở cấp cao nhất của response theo mẫu auth và danh mục trong `design.md`. Phần bổ sung MUST chỉ thực hiện trên BE, giữ nguyên HTTP status, message, các trường response hiện có và logic nghiệp vụ core; FE ánh xạ thông báo ở đợt sau.
+
+#### Scenario: Response có mã lỗi ở cấp cao nhất
+- **WHEN** một nhánh lỗi nghiệp vụ package trong danh mục của thiết kế phát sinh
+- **THEN** response có dạng `{ success: false, data: null, message, code }`, với `code` đúng danh mục, HTTP status và message giữ nguyên; không đặt mã trong `data`
+
+#### Scenario: Giữ nguyên logic nghiệp vụ core
+- **WHEN** bổ sung mã lỗi vào các nhánh hiện có
+- **THEN** điều kiện và thứ tự kiểm tra, phân quyền, chuẩn hóa dữ liệu, truy vấn, transaction, khóa, rollback, cache và hành vi xóa đơn/xóa hàng loạt giữ nguyên; không thêm truy vấn hoặc tách điều kiện nghiệp vụ chỉ để phân loại lỗi chi tiết hơn
+
+#### Scenario: Trùng mã gói
+- **WHEN** tạo hoặc cập nhật gặp lỗi Prisma `P2002` vốn đang được ánh xạ thành lỗi trùng mã gói
+- **THEN** API trả 409 với `code` là `PACKAGE_CODE_ALREADY_EXISTS` và giữ nguyên hành vi thất bại/rollback hiện có
+
+#### Scenario: Quyền không tồn tại
+- **WHEN** kiểm tra trước khi tạo/cập nhật phát hiện mã quyền không tồn tại, hoặc thao tác gặp `P2003` trong nhánh xử lý quyền hiện có
+- **THEN** API trả 400 với cùng `code` là `PACKAGE_PERMISSION_NOT_FOUND` cho cả hai nguồn lỗi
+
+#### Scenario: Phân trang bị service từ chối
+- **WHEN** dữ liệu qua validation DTO nhưng bị nhánh kiểm tra số nguyên an toàn, giới hạn kích thước trang hoặc độ lệch phân trang hiện có tại service từ chối
+- **THEN** API trả 400 với `code` là `PACKAGE_INVALID_PAGINATION`, không thay đổi điều kiện kiểm tra
+
+#### Scenario: Không tìm thấy gói
+- **WHEN** nhánh không tìm thấy gói hiện có phát sinh khi xem chi tiết, cập nhật, đổi trạng thái hoặc xóa đơn, kể cả `P2025` hiện được bắt khi đổi trạng thái
+- **THEN** API trả 404 với `code` là `PACKAGE_NOT_FOUND`
+
+#### Scenario: Gói đang được sử dụng
+- **WHEN** ngừng hoạt động gói gặp nhánh `in_use`, hoặc xóa đơn/xóa hàng loạt gặp `P2003` hiện được ánh xạ thành lỗi gói có đăng ký tenant
+- **THEN** API trả 409 với `code` là `PACKAGE_IN_USE` và giữ nguyên message tương ứng của từng nhánh
+
+#### Scenario: Không đủ điều kiện sửa hoặc xóa đơn
+- **WHEN** cập nhật gặp nhánh `conflict`, hoặc xóa đơn không xóa được nhưng gói vẫn tồn tại theo kiểm tra hiện có
+- **THEN** API trả 409 với `PACKAGE_UPDATE_NOT_ALLOWED` hoặc `PACKAGE_DELETE_NOT_ALLOWED` tương ứng; không thêm truy vấn để tách riêng nguyên nhân ACTIVE và có đăng ký
+
+#### Scenario: Xung đột đồng thời
+- **WHEN** cập nhật nội dung hoặc đổi trạng thái gặp `P2034` trong nhánh đã được xử lý hiện tại
+- **THEN** API trả 409 với `code` là `PACKAGE_CONCURRENT_MODIFICATION`, không bổ sung cơ chế thử lại hoặc thay đổi transaction
+
+#### Scenario: Giữ nguyên lỗi validation và truy cập
+- **WHEN** request bị validation DTO, kiểm tra UUID hoặc xác thực/phân quyền từ chối
+- **THEN** API giữ nguyên HTTP status và cấu trúc lỗi hiện có; validation DTO tiếp tục dùng `data.errors`, mã quyền trùng trong DTO không bị gán `PACKAGE_PERMISSION_NOT_FOUND`, và lỗi 401/403 không bị gán mã package
+
+#### Scenario: Giữ nguyên kết quả xóa hàng loạt
+- **WHEN** xóa hàng loạt gặp ID thiếu, gói ACTIVE hoặc có đăng ký và repository không phát sinh exception
+- **THEN** API vẫn bỏ qua các gói đó và trả thành công cùng `count` thực tế, kể cả 0; không chuyển chúng thành lỗi nghiệp vụ
+
+#### Scenario: Lỗi hệ thống và response thành công
+- **WHEN** thao tác thành công hoặc phát sinh lỗi ngoài các nhánh nghiệp vụ đã được nhận diện
+- **THEN** hệ thống giữ cơ chế xử lý hiện có; không thêm mã package vào response thành công hoặc lỗi 5xx, không để lộ mã Prisma hoặc chi tiết nội bộ

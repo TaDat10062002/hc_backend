@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  HttpException,
+  Logger,
   ValidationPipe,
   type INestApplication,
 } from '@nestjs/common';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_INTERCEPTOR, HttpAdapterHost } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
@@ -13,6 +15,7 @@ import { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.s
 import { RedisService } from '../../../../infrastructure/redis/redis.service.js';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
+import { HttpExceptionFilter } from '../../../../common/filters/http-exception.filter.js';
 import { PackagesController } from '../packages.controller.js';
 import { PackagesRepository } from '../packages.repository.js';
 import { PackagesService } from '../packages.service.js';
@@ -86,6 +89,7 @@ describe('Packages API', () => {
     }).compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
+    app.useGlobalFilters(new HttpExceptionFilter(app.get(HttpAdapterHost)));
     app.use((req: Request, _res: Response, next: NextFunction) => {
       if (req.get('x-test-session'))
         req.session = { userId: 'user-1' } as Request['session'];
@@ -155,24 +159,364 @@ describe('Packages API', () => {
         .send({ selectedIds: [id] }),
   ];
 
+  it.each([
+    [
+      0,
+      'findPermissionCodes',
+      [],
+      400,
+      'PACKAGE_PERMISSION_NOT_FOUND',
+      'One or more permission codes do not exist.',
+    ],
+    [
+      3,
+      'findPermissionCodes',
+      [],
+      400,
+      'PACKAGE_PERMISSION_NOT_FOUND',
+      'One or more permission codes do not exist.',
+    ],
+    [2, 'findById', null, 404, 'PACKAGE_NOT_FOUND', 'Package not found.'],
+    [
+      3,
+      'updateInactive',
+      { kind: 'missing' },
+      404,
+      'PACKAGE_NOT_FOUND',
+      'Package not found.',
+    ],
+    [
+      4,
+      'deactivateUnused',
+      { kind: 'missing' },
+      404,
+      'PACKAGE_NOT_FOUND',
+      'Package not found.',
+    ],
+    [
+      4,
+      'deactivateUnused',
+      { kind: 'in_use' },
+      409,
+      'PACKAGE_IN_USE',
+      'Package is used by a tenant registration.',
+    ],
+    [
+      3,
+      'updateInactive',
+      { kind: 'conflict' },
+      409,
+      'PACKAGE_UPDATE_NOT_ALLOWED',
+      'Only inactive packages without registrations can be updated.',
+    ],
+    [
+      5,
+      'deleteInactive',
+      { count: 0 },
+      409,
+      'PACKAGE_DELETE_NOT_ALLOWED',
+      'Only inactive packages without registrations can be deleted.',
+    ],
+  ] as const)(
+    'returns the business error contract for route %i / %s / %j',
+    async (route, method, result, status, code, message) => {
+      repository[method].mockResolvedValueOnce(result);
+      const response = await routes()
+        [route]()
+        .set('x-test-session', '1')
+        .expect(status);
+      expect(response.body).toEqual({
+        success: false,
+        data: null,
+        message,
+        code,
+      });
+      expect(redis.client.incr).not.toHaveBeenCalled();
+    },
+  );
+
+  it('returns the same missing-package code after a single delete finds no row', async () => {
+    repository.deleteInactive.mockResolvedValueOnce({ count: 0 });
+    repository.findById.mockResolvedValueOnce(null);
+    const response = await routes()[5]().set('x-test-session', '1').expect(404);
+    expect(response.body).toEqual({
+      success: false,
+      data: null,
+      message: 'Package not found.',
+      code: 'PACKAGE_NOT_FOUND',
+    });
+    expect(redis.client.incr).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'limit=101',
+    'page=9007199254740992',
+    'limit=9007199254740992',
+    'page=9007199254740991&limit=2',
+  ])('returns a pagination business code for %s', async (query) => {
+    const response = await authed()
+      .get(`/api/v1/packages?${query}`)
+      .set('x-test-session', '1')
+      .expect(400);
+    expect(response.body).toEqual({
+      success: false,
+      data: null,
+      message: 'Invalid page or limit.',
+      code: 'PACKAGE_INVALID_PAGINATION',
+    });
+    expect(repository.list).not.toHaveBeenCalled();
+    expect(redis.client.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      0,
+      'create',
+      'P2002',
+      409,
+      'PACKAGE_CODE_ALREADY_EXISTS',
+      'Package code already exists.',
+    ],
+    [
+      0,
+      'create',
+      'P2003',
+      400,
+      'PACKAGE_PERMISSION_NOT_FOUND',
+      'One or more permission codes do not exist.',
+    ],
+    [
+      3,
+      'updateInactive',
+      'P2002',
+      409,
+      'PACKAGE_CODE_ALREADY_EXISTS',
+      'Package code already exists.',
+    ],
+    [
+      3,
+      'updateInactive',
+      'P2003',
+      400,
+      'PACKAGE_PERMISSION_NOT_FOUND',
+      'One or more permission codes do not exist.',
+    ],
+    [
+      3,
+      'updateInactive',
+      'P2034',
+      409,
+      'PACKAGE_CONCURRENT_MODIFICATION',
+      'Package changed concurrently. Retry.',
+    ],
+    [
+      4,
+      'deactivateUnused',
+      'P2025',
+      404,
+      'PACKAGE_NOT_FOUND',
+      'Package not found.',
+    ],
+    [
+      4,
+      'deactivateUnused',
+      'P2034',
+      409,
+      'PACKAGE_CONCURRENT_MODIFICATION',
+      'Package changed concurrently. Retry.',
+    ],
+    [
+      4,
+      'updateStatus',
+      'P2025',
+      404,
+      'PACKAGE_NOT_FOUND',
+      'Package not found.',
+    ],
+    [
+      4,
+      'updateStatus',
+      'P2034',
+      409,
+      'PACKAGE_CONCURRENT_MODIFICATION',
+      'Package changed concurrently. Retry.',
+    ],
+    [
+      5,
+      'deleteInactive',
+      'P2003',
+      409,
+      'PACKAGE_IN_USE',
+      'Package has a tenant registration.',
+    ],
+    [
+      6,
+      'deleteInactiveMany',
+      'P2003',
+      409,
+      'PACKAGE_IN_USE',
+      'Package has a tenant registration.',
+    ],
+  ] as const)(
+    'preserves the mapped database error for route %i / %s / %s',
+    async (route, method, prismaCode, status, code, message) => {
+      repository[method].mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('Internal database detail', {
+          code: prismaCode,
+          clientVersion: '7.10.1',
+        }),
+      );
+      const call =
+        method === 'updateStatus'
+          ? authed()
+              .patch(`/api/v1/packages/${id}/status`)
+              .send({ status: 'ACTIVE' })
+          : routes()[route]();
+      const response = await call.set('x-test-session', '1').expect(status);
+      expect(response.body).toEqual({
+        success: false,
+        data: null,
+        message,
+        code,
+      });
+      expect(redis.client.incr).not.toHaveBeenCalled();
+    },
+  );
+
+  it('documents business error codes at the top level of Swagger examples', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().build(),
+    );
+    for (const [path, method, status, code] of [
+      ['/api/v1/packages', 'post', '400', 'PACKAGE_PERMISSION_NOT_FOUND'],
+      ['/api/v1/packages', 'post', '409', 'PACKAGE_CODE_ALREADY_EXISTS'],
+      ['/api/v1/packages', 'get', '400', 'PACKAGE_INVALID_PAGINATION'],
+      ['/api/v1/packages/{id}', 'get', '404', 'PACKAGE_NOT_FOUND'],
+      ['/api/v1/packages/{id}', 'put', '400', 'PACKAGE_PERMISSION_NOT_FOUND'],
+      ['/api/v1/packages/{id}', 'put', '404', 'PACKAGE_NOT_FOUND'],
+      ['/api/v1/packages/{id}/status', 'patch', '404', 'PACKAGE_NOT_FOUND'],
+      ['/api/v1/packages/bulk', 'delete', '409', 'PACKAGE_IN_USE'],
+      ['/api/v1/packages/{id}', 'delete', '404', 'PACKAGE_NOT_FOUND'],
+    ] as const) {
+      expect(document.paths[path]?.[method]?.responses?.[status]).toMatchObject(
+        {
+          content: {
+            'application/json': {
+              schema: {
+                example: {
+                  success: false,
+                  data: null,
+                  message: expect.any(String),
+                  code,
+                },
+              },
+            },
+          },
+        },
+      );
+    }
+    for (const [path, method, name, code] of [
+      [
+        '/api/v1/packages/{id}',
+        'put',
+        'updateNotAllowed',
+        'PACKAGE_UPDATE_NOT_ALLOWED',
+      ],
+      [
+        '/api/v1/packages/{id}',
+        'put',
+        'duplicateCode',
+        'PACKAGE_CODE_ALREADY_EXISTS',
+      ],
+      [
+        '/api/v1/packages/{id}',
+        'put',
+        'concurrentModification',
+        'PACKAGE_CONCURRENT_MODIFICATION',
+      ],
+      ['/api/v1/packages/{id}/status', 'patch', 'inUse', 'PACKAGE_IN_USE'],
+      [
+        '/api/v1/packages/{id}/status',
+        'patch',
+        'concurrentModification',
+        'PACKAGE_CONCURRENT_MODIFICATION',
+      ],
+      [
+        '/api/v1/packages/{id}',
+        'delete',
+        'deleteNotAllowed',
+        'PACKAGE_DELETE_NOT_ALLOWED',
+      ],
+      ['/api/v1/packages/{id}', 'delete', 'inUse', 'PACKAGE_IN_USE'],
+    ] as const) {
+      expect(document.paths[path]?.[method]?.responses?.['409']).toMatchObject({
+        content: {
+          'application/json': {
+            examples: {
+              [name]: {
+                value: {
+                  success: false,
+                  data: null,
+                  message: expect.any(String),
+                  code,
+                },
+              },
+            },
+          },
+        },
+      });
+    }
+    expect(
+      document.paths['/api/v1/packages']?.post?.responses?.['400'],
+    ).toMatchObject({
+      description: expect.stringContaining('data.errors'),
+    });
+  });
+
   it('requires an ACTIVE SUPERADMIN session on every route', async () => {
-    for (const call of routes()) await call().expect(401);
+    for (const call of routes()) {
+      const response = await call().expect(401);
+      expect(response.body).toEqual({
+        success: false,
+        data: null,
+        message: 'Sign in to manage packages.',
+      });
+    }
     repository.findUserRole.mockResolvedValue(null);
-    for (const call of routes())
-      await call().set('x-test-session', '1').expect(401);
+    for (const call of routes()) {
+      const response = await call().set('x-test-session', '1').expect(401);
+      expect(response.body).toEqual({
+        success: false,
+        data: null,
+        message: 'Your session is no longer valid. Please sign in again.',
+      });
+    }
     repository.findUserRole.mockResolvedValue({
       status: 'INACTIVE',
       roles: { code: 'SUPERADMIN' },
     });
-    for (const call of routes())
-      await call().set('x-test-session', '1').expect(401);
+    for (const call of routes()) {
+      const response = await call().set('x-test-session', '1').expect(401);
+      expect(response.body).toEqual({
+        success: false,
+        data: null,
+        message: 'Your account is inactive. Please contact an administrator.',
+      });
+    }
     for (const role of [null, { code: 'ADMIN' }]) {
       repository.findUserRole.mockResolvedValue({
         status: 'ACTIVE',
         roles: role,
       });
-      for (const call of routes())
-        await call().set('x-test-session', '1').expect(403);
+      for (const call of routes()) {
+        const response = await call().set('x-test-session', '1').expect(403);
+        expect(response.body).toEqual({
+          success: false,
+          data: null,
+          message: 'Only SUPERADMIN accounts can manage packages.',
+        });
+      }
     }
     expect(repository.create).not.toHaveBeenCalled();
     expect(repository.list).not.toHaveBeenCalled();
@@ -186,8 +530,113 @@ describe('Packages API', () => {
     for (const [index, call] of routes().entries())
       await call()
         .set('x-test-session', '1')
-        .expect(index === 0 ? 201 : 200);
+        .expect(index === 0 ? 201 : 200)
+        .expect(({ body }) => expect(body).not.toHaveProperty('code'));
   });
+
+  it.each([
+    [
+      'post',
+      '/api/v1/packages',
+      { ...validCreate, permissionCodes: ['article.create', 'article.create'] },
+      'permissionCodes',
+    ],
+    [
+      'put',
+      `/api/v1/packages/${id}`,
+      { ...validCreate, permissionCodes: ['article.create', 'article.create'] },
+      'permissionCodes',
+    ],
+    ['post', '/api/v1/packages', { ...validCreate, maxUsers: 0 }, 'maxUsers'],
+    [
+      'patch',
+      `/api/v1/packages/${id}/status`,
+      { status: 'ACTIVE', name: 'Changed' },
+      'name',
+    ],
+    [
+      'delete',
+      '/api/v1/packages/bulk',
+      { selectedIds: ['invalid'] },
+      'selectedIds',
+    ],
+    ['get', '/api/v1/packages?page=0', undefined, 'page'],
+    ['get', '/api/v1/packages?status=DELETED', undefined, 'status'],
+  ] as const)(
+    'keeps field validation without a package code for %s %s',
+    async (method, path, body, field) => {
+      const response = await authed()
+        [method](path)
+        .set('x-test-session', '1')
+        .send(body)
+        .expect(400);
+      expect(response.body).toEqual({
+        success: false,
+        message: 'Validation failed',
+        data: {
+          errors: expect.arrayContaining([
+            { field, messages: expect.any(Array) },
+          ]),
+        },
+      });
+      for (const mock of [
+        repository.create,
+        repository.updateInactive,
+        repository.updateStatus,
+        repository.deactivateUnused,
+        repository.deleteInactive,
+        repository.deleteInactiveMany,
+      ])
+        expect(mock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps UUID validation without a package code', async () => {
+    const response = await authed()
+      .get('/api/v1/packages/invalid')
+      .set('x-test-session', '1')
+      .expect(400);
+    expect(response.body).toEqual({
+      success: false,
+      data: null,
+      message: 'Validation failed (uuid is expected)',
+    });
+    expect(repository.findById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new Error('Internal database detail'),
+    new Prisma.PrismaClientKnownRequestError('Internal database detail', {
+      code: 'P2034',
+      clientVersion: '7.10.1',
+    }),
+    new HttpException(
+      { code: 'INTERNAL_ONLY', message: 'Internal detail' },
+      503,
+    ),
+  ])(
+    'keeps server errors private without a package code: %s',
+    async (error) => {
+      const log = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      try {
+        repository.create.mockRejectedValueOnce(error);
+        const response = await routes()[0]()
+          .set('x-test-session', '1')
+          .expect(error instanceof HttpException ? 503 : 500);
+        expect(response.body).toEqual({
+          success: false,
+          data: null,
+          message: 'Internal server error',
+        });
+        expect(log).toHaveBeenCalled();
+        expect(redis.client.incr).not.toHaveBeenCalled();
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
 
   it('creates a package with normalized code and selected permissions', async () => {
     const response = await authed()
@@ -447,7 +896,9 @@ describe('Packages API', () => {
       .set('x-test-session', '1')
       .send({ status: 'INACTIVE' })
       .expect(409);
-    expect(response.body.message).toBe('Package is used by a tenant registration.');
+    expect(response.body.message).toBe(
+      'Package is used by a tenant registration.',
+    );
     expect(repository.updateStatus).not.toHaveBeenCalled();
     expect(redis.client.incr).not.toHaveBeenCalled();
   });
@@ -565,7 +1016,9 @@ describe('Packages API', () => {
       .set('x-test-session', '1')
       .send(validCreate)
       .expect(409);
-    expect(conflict.body.message).toBe('Only inactive packages without registrations can be updated.');
+    expect(conflict.body.message).toBe(
+      'Only inactive packages without registrations can be updated.',
+    );
     repository.updateInactive.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('duplicate', {
         code: 'P2002',
@@ -601,7 +1054,9 @@ describe('Packages API', () => {
       .delete(`/api/v1/packages/${id}`)
       .set('x-test-session', '1')
       .expect(409);
-    expect(blocked.body.message).toBe('Only inactive packages without registrations can be deleted.');
+    expect(blocked.body.message).toBe(
+      'Only inactive packages without registrations can be deleted.',
+    );
     repository.findById.mockResolvedValue(null);
     await authed()
       .delete(`/api/v1/packages/${id}`)
@@ -698,8 +1153,12 @@ describe('Packages API', () => {
       },
     });
     expect(document.paths['/api/v1/packages/{id}']?.patch).toBeUndefined();
-    expect(document.paths['/api/v1/packages/{id}']?.put?.description).toContain('tenant registrations');
-    expect(document.paths['/api/v1/packages/{id}']?.delete?.summary).toContain('registration references');
+    expect(document.paths['/api/v1/packages/{id}']?.put?.description).toContain(
+      'tenant registrations',
+    );
+    expect(document.paths['/api/v1/packages/{id}']?.delete?.summary).toContain(
+      'registration references',
+    );
     expect(
       document.paths['/api/v1/packages/bulk']?.delete?.requestBody,
     ).toBeDefined();
@@ -727,11 +1186,16 @@ describe('Packages API', () => {
 
     redis.client.incr.mockClear();
     repository.deleteInactiveMany.mockResolvedValueOnce({ count: 0 });
-    await authed()
+    const skipped = await authed()
       .delete('/api/v1/packages/bulk')
       .set('x-test-session', '1')
       .send({ selectedIds: [id] })
       .expect(200);
+    expect(skipped.body).toEqual({
+      success: true,
+      message: 'Packages deleted successfully',
+      data: { count: 0 },
+    });
     expect(redis.client.incr).not.toHaveBeenCalled();
   });
 

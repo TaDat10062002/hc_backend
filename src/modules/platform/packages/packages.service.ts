@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
@@ -11,6 +6,7 @@ import { CreatePackageDto } from './dto/create-package.dto.js';
 import { ListPackagesQueryDto } from './dto/list-packages-query.dto.js';
 import { UpdatePackageDto } from './dto/update-package.dto.js';
 import { UpdatePackageStatusDto } from './dto/update-package-status.dto.js';
+import { PackageErrorCode, packageError } from './errors/package-errors.js';
 import { PackagesRepository } from './packages.repository.js';
 
 const CACHE_VERSION_KEY = 'packages:cache:version';
@@ -56,8 +52,10 @@ export class PackagesService {
       dto.permissionCodes,
     );
     if (known.length !== dto.permissionCodes.length)
-      throw new BadRequestException(
+      throw packageError(
+        PackageErrorCode.PERMISSION_NOT_FOUND,
         'One or more permission codes do not exist.',
+        400,
       );
     try {
       const item = await this.repository.create({
@@ -71,10 +69,16 @@ export class PackagesService {
       return this.detail(item);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
-        throw new ConflictException('Package code already exists.');
+        throw packageError(
+          PackageErrorCode.CODE_ALREADY_EXISTS,
+          'Package code already exists.',
+          409,
+        );
       if (this.isPrismaError(error, 'P2003'))
-        throw new BadRequestException(
+        throw packageError(
+          PackageErrorCode.PERMISSION_NOT_FOUND,
           'One or more permission codes do not exist.',
+          400,
         );
       throw error;
     }
@@ -93,7 +97,11 @@ export class PackagesService {
       limit > 100 ||
       (page - 1) * limit > Number.MAX_SAFE_INTEGER
     )
-      throw new BadRequestException('Invalid page or limit.');
+      throw packageError(
+        PackageErrorCode.INVALID_PAGINATION,
+        'Invalid page or limit.',
+        400,
+      );
     const search = query.search?.trim();
     const version = await this.cacheVersion();
     const key = `packages:list:${version}:${JSON.stringify([page, limit, query.status ?? null, search ?? null])}`;
@@ -131,7 +139,8 @@ export class PackagesService {
     if (cached)
       return JSON.parse(cached) as ReturnType<PackagesService['detail']>;
     const item = await this.repository.findById(id);
-    if (!item) throw new NotFoundException('Package not found.');
+    if (!item)
+      throw packageError(PackageErrorCode.NOT_FOUND, 'Package not found.', 404);
     const result = this.detail(item);
     await this.redis.client.set(key, JSON.stringify(result), {
       EX: CACHE_TTL_SECONDS,
@@ -150,10 +159,16 @@ export class PackagesService {
         dto.status === 'INACTIVE'
           ? await this.repository.deactivateUnused(id).then((result) => {
               if (result.kind === 'missing')
-                throw new NotFoundException('Package not found.');
+                throw packageError(
+                  PackageErrorCode.NOT_FOUND,
+                  'Package not found.',
+                  404,
+                );
               if (result.kind === 'in_use')
-                throw new ConflictException(
+                throw packageError(
+                  PackageErrorCode.IN_USE,
                   'Package is used by a tenant registration.',
+                  409,
                 );
               return result.item;
             })
@@ -162,9 +177,17 @@ export class PackagesService {
       return this.detail(item);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025'))
-        throw new NotFoundException('Package not found.');
+        throw packageError(
+          PackageErrorCode.NOT_FOUND,
+          'Package not found.',
+          404,
+        );
       if (this.isPrismaError(error, 'P2034'))
-        throw new ConflictException('Package changed concurrently. Retry.');
+        throw packageError(
+          PackageErrorCode.CONCURRENT_MODIFICATION,
+          'Package changed concurrently. Retry.',
+          409,
+        );
       throw error;
     }
   }
@@ -175,8 +198,10 @@ export class PackagesService {
       dto.permissionCodes,
     );
     if (known.length !== dto.permissionCodes.length)
-      throw new BadRequestException(
+      throw packageError(
+        PackageErrorCode.PERMISSION_NOT_FOUND,
         'One or more permission codes do not exist.',
+        400,
       );
 
     try {
@@ -188,22 +213,38 @@ export class PackagesService {
         permissionCodes: dto.permissionCodes,
       });
       if (result.kind === 'missing')
-        throw new NotFoundException('Package not found.');
+        throw packageError(
+          PackageErrorCode.NOT_FOUND,
+          'Package not found.',
+          404,
+        );
       if (result.kind === 'conflict')
-        throw new ConflictException(
+        throw packageError(
+          PackageErrorCode.UPDATE_NOT_ALLOWED,
           'Only inactive packages without registrations can be updated.',
+          409,
         );
       await this.invalidateCache();
       return this.detail(result.package);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
-        throw new ConflictException('Package code already exists.');
+        throw packageError(
+          PackageErrorCode.CODE_ALREADY_EXISTS,
+          'Package code already exists.',
+          409,
+        );
       if (this.isPrismaError(error, 'P2003'))
-        throw new BadRequestException(
+        throw packageError(
+          PackageErrorCode.PERMISSION_NOT_FOUND,
           'One or more permission codes do not exist.',
+          400,
         );
       if (this.isPrismaError(error, 'P2034'))
-        throw new ConflictException('Package changed concurrently. Retry.');
+        throw packageError(
+          PackageErrorCode.CONCURRENT_MODIFICATION,
+          'Package changed concurrently. Retry.',
+          409,
+        );
       throw error;
     }
   }
@@ -218,13 +259,19 @@ export class PackagesService {
       }
     } catch (error) {
       if (this.isPrismaError(error, 'P2003'))
-        throw new ConflictException('Package has a tenant registration.');
+        throw packageError(
+          PackageErrorCode.IN_USE,
+          'Package has a tenant registration.',
+          409,
+        );
       throw error;
     }
     if (!(await this.repository.findById(id)))
-      throw new NotFoundException('Package not found.');
-    throw new ConflictException(
+      throw packageError(PackageErrorCode.NOT_FOUND, 'Package not found.', 404);
+    throw packageError(
+      PackageErrorCode.DELETE_NOT_ALLOWED,
       'Only inactive packages without registrations can be deleted.',
+      409,
     );
   }
 
@@ -236,7 +283,11 @@ export class PackagesService {
       return result;
     } catch (error) {
       if (this.isPrismaError(error, 'P2003'))
-        throw new ConflictException('Package has a tenant registration.');
+        throw packageError(
+          PackageErrorCode.IN_USE,
+          'Package has a tenant registration.',
+          409,
+        );
       throw error;
     }
   }

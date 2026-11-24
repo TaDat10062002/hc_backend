@@ -21,6 +21,37 @@ Xem `proposal.md` về mục đích. Backend dùng NestJS, Prisma và PostgreSQL
 7. **Ba gói chuẩn.** SUPERADMIN tự tạo FREE, PRO, ULTRA với `maxUsers` lần lượt 5, 15, 25 và tự chọn tập quyền từ danh mục. Không tự seed bộ quyền theo gói hay hardcode giới hạn theo code trong API.
 8. **Giới hạn user là cấu hình.** `max_users` được lưu và trả về, chưa áp dụng kiểm tra khi tạo user. Khi triển khai chức năng đó trong tương lai, số người dùng tính ACTIVE và INACTIVE, không tính DELETED; việc tạo/mời đồng thời và đổi gói cần xử lý tương ứng.
 
+## Bổ sung mã lỗi nghiệp vụ BE
+
+Phần bổ sung này áp dụng cho các nhánh lỗi đang có trong `src/modules/platform/packages/packages.service.ts`. Các phần thiết kế schema và nghiệp vụ ở trên ghi nhận phạm vi triển khai trước đây; việc bổ sung mã lỗi không thay đổi hoặc triển khai lại các phần đó. Không sửa logic nghiệp vụ core: giữ nguyên điều kiện và thứ tự kiểm tra, chuẩn hóa dữ liệu, phân quyền, truy vấn repository, transaction, khóa, rollback, cache và kết quả xóa đơn/xóa hàng loạt. FE sẽ triển khai ánh xạ thông báo ở đợt sau.
+
+### Hợp đồng response và tổ chức mã
+
+- Tham khảo `src/modules/auth/errors/auth-errors.ts` và `src/modules/auth/docs/ERROR_CODES.md`; tạo `PackageErrorCode` và helper trong `src/modules/platform/packages/errors/package-errors.ts`. Helper trả exception NestJS phù hợp với HTTP status hiện có của từng nhánh (400, 404 hoặc 409); không dùng cố định `UnauthorizedException` như helper auth.
+- Chỉ thay cách tạo exception trong các nhánh lỗi hiện có để chứa `{ code, message }`; giữ nguyên HTTP status và nội dung message. Response lỗi nghiệp vụ sau bộ xử lý lỗi chung có dạng `{ success: false, data: null, message, code }`, với `code` ở cấp cao nhất. Response thành công giữ nguyên.
+- Tái sử dụng `HttpExceptionFilter` đã hỗ trợ chuyển tiếp `code`; không đổi cơ chế response chung, mã lỗi auth hoặc dịch vụ xác thực SUPERADMIN dùng chung. Lỗi 401/403 giữ nguyên cách xử lý hiện tại, không thêm mã package.
+- Validation DTO tiếp tục trả lỗi trường trong `data.errors`; mã quyền trùng trong DTO không bị gán thành lỗi quyền không tồn tại. Lỗi UUID và validation khác giữ nguyên cơ chế hiện tại. `PACKAGE_INVALID_PAGINATION` chỉ áp dụng cho nhánh kiểm tra phân trang tại service, không thay validation DTO.
+- Lỗi hệ thống không được nhận diện vẫn được ném tiếp và xử lý theo cơ chế hiện có; không công khai mã Prisma hoặc chi tiết nội bộ, không biến lỗi 5xx thành lỗi nghiệp vụ.
+
+### Danh mục mã và ánh xạ các nhánh hiện có
+
+| Code | HTTP | Nhánh lỗi hiện có |
+| --- | --- | --- |
+| `PACKAGE_CODE_ALREADY_EXISTS` | 409 | `P2002` khi tạo hoặc cập nhật gói. |
+| `PACKAGE_PERMISSION_NOT_FOUND` | 400 | Kiểm tra mã quyền không tồn tại trước khi tạo/cập nhật, hoặc `P2003` trong các thao tác tạo/cập nhật đó. |
+| `PACKAGE_INVALID_PAGINATION` | 400 | Nhánh service từ chối `page`/`limit` không phải số nguyên an toàn, `limit > 100` hoặc độ lệch phân trang vượt giới hạn số nguyên an toàn. |
+| `PACKAGE_NOT_FOUND` | 404 | Không tìm thấy gói khi xem chi tiết, cập nhật, đổi trạng thái hoặc xóa đơn; bao gồm `P2025` hiện được bắt khi đổi trạng thái. |
+| `PACKAGE_IN_USE` | 409 | Nhánh `in_use` khi ngừng hoạt động gói có đăng ký tenant; `P2003` hiện được bắt khi xóa đơn hoặc xóa hàng loạt. |
+| `PACKAGE_UPDATE_NOT_ALLOWED` | 409 | Nhánh `conflict` khi cập nhật gói không thỏa điều kiện INACTIVE và không có đăng ký tham chiếu. |
+| `PACKAGE_DELETE_NOT_ALLOWED` | 409 | Xóa đơn không xóa được gói nhưng kiểm tra sau đó xác nhận gói vẫn tồn tại. |
+| `PACKAGE_CONCURRENT_MODIFICATION` | 409 | `P2034` hiện được bắt khi cập nhật nội dung hoặc đổi trạng thái. |
+
+Không tách thêm điều kiện nghiệp vụ hoặc truy vấn mới chỉ để chọn mã chi tiết hơn. Ví dụ, nhánh cập nhật đang gộp trạng thái ACTIVE và có đăng ký tiếp tục dùng chung `PACKAGE_UPDATE_NOT_ALLOWED`; nhánh xóa đơn bị chặn tiếp tục dùng `PACKAGE_DELETE_NOT_ALLOWED`. Xóa hàng loạt vẫn bỏ qua ID thiếu, gói ACTIVE hoặc có đăng ký và trả `count`, kể cả bằng 0; chỉ bổ sung `PACKAGE_IN_USE` cho nhánh lỗi FK vốn đã tồn tại.
+
+### Tài liệu và kiểm chứng
+
+Tạo `src/modules/platform/packages/docs/ERROR_CODES.md` bằng tiếng Việt, ghi rõ code, HTTP status, ý nghĩa và thao tác có thể phát sinh; nêu FE sẽ ánh xạ theo `code` thay vì phụ thuộc vào `message`. Bổ sung ví dụ lỗi tương ứng trong Swagger, phân biệt lỗi nghiệp vụ với validation. Kiểm thử qua bộ xử lý lỗi chung để xác nhận vị trí `code`, HTTP status, message và response; bao phủ nhánh kiểm tra trực tiếp, ánh xạ Prisma hiện có, validation, xác thực và xóa hàng loạt để bảo đảm chỉ hợp đồng mã lỗi được bổ sung.
+
 ## Rủi ro / Đánh đổi
 
 - [Chưa có API gán gói và thực thi giới hạn] → `max_users` chỉ là cấu hình, chưa chặn việc tạo user; triển khai trong change riêng.

@@ -32,6 +32,7 @@ import { CreatePackageDto } from './dto/create-package.dto.js';
 import { ListPackagesQueryDto } from './dto/list-packages-query.dto.js';
 import { UpdatePackageDto } from './dto/update-package.dto.js';
 import { UpdatePackageStatusDto } from './dto/update-package-status.dto.js';
+import { PackageErrorCode } from './errors/package-errors.js';
 import { PackagesService } from './packages.service.js';
 
 @Controller('packages')
@@ -75,9 +76,28 @@ export class PackagesController {
     },
   })
   @ApiBadRequestResponse({
-    description: 'Invalid input or unknown/duplicate permission codes.',
+    description:
+      'Unknown permissions: PACKAGE_PERMISSION_NOT_FOUND. DTO validation (including duplicate permissions) uses data.errors without a package code.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'One or more permission codes do not exist.',
+        code: PackageErrorCode.PERMISSION_NOT_FOUND,
+      },
+    },
   })
-  @ApiConflictResponse({ description: 'Package code already exists.' })
+  @ApiConflictResponse({
+    description: 'Package code already exists.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'Package code already exists.',
+        code: PackageErrorCode.CODE_ALREADY_EXISTS,
+      },
+    },
+  })
   @ResponseMessage('Package created successfully')
   create(@Req() request: Request, @Body() dto: CreatePackageDto) {
     return this.packages.create(request.session?.userId, dto);
@@ -121,7 +141,18 @@ export class PackagesController {
       },
     },
   })
-  @ApiBadRequestResponse({ description: 'Invalid query.' })
+  @ApiBadRequestResponse({
+    description:
+      'Service pagination check: PACKAGE_INVALID_PAGINATION. DTO validation uses data.errors without a package code.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'Invalid page or limit.',
+        code: PackageErrorCode.INVALID_PAGINATION,
+      },
+    },
+  })
   @ResponseMessage('Packages retrieved successfully')
   list(@Req() request: Request, @Query() query: ListPackagesQueryDto) {
     return this.packages.list(request.session?.userId, query);
@@ -132,7 +163,17 @@ export class PackagesController {
     summary: 'Get package details and selected permission codes',
   })
   @ApiOkResponse({ description: 'Package details.' })
-  @ApiNotFoundResponse({ description: 'Package not found.' })
+  @ApiNotFoundResponse({
+    description: 'Package not found.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'Package not found.',
+        code: PackageErrorCode.NOT_FOUND,
+      },
+    },
+  })
   @ResponseMessage('Package retrieved successfully')
   findOne(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
     return this.packages.findOne(request.session?.userId, id);
@@ -182,12 +223,62 @@ export class PackagesController {
     },
   })
   @ApiBadRequestResponse({
-    description: 'Invalid fields or unknown/duplicate permission codes.',
+    description:
+      'Unknown permissions: PACKAGE_PERMISSION_NOT_FOUND. DTO validation (including duplicate permissions) uses data.errors without a package code.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'One or more permission codes do not exist.',
+        code: PackageErrorCode.PERMISSION_NOT_FOUND,
+      },
+    },
   })
-  @ApiNotFoundResponse({ description: 'Package not found.' })
+  @ApiNotFoundResponse({
+    description: 'Package not found.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'Package not found.',
+        code: PackageErrorCode.NOT_FOUND,
+      },
+    },
+  })
   @ApiConflictResponse({
     description:
-      'Package is active, referenced by a registration, or code is already used.',
+      'Package update is not allowed, code is already used, or package changed concurrently.',
+    content: {
+      'application/json': {
+        examples: {
+          updateNotAllowed: {
+            value: {
+              success: false,
+              data: null,
+              message:
+                'Only inactive packages without registrations can be updated.',
+              code: PackageErrorCode.UPDATE_NOT_ALLOWED,
+            },
+          },
+          duplicateCode: {
+            value: {
+              success: false,
+              data: null,
+              message: 'Package code already exists.',
+              code: PackageErrorCode.CODE_ALREADY_EXISTS,
+            },
+          },
+          concurrentModification: {
+            value: {
+              success: false,
+              data: null,
+              message: 'Package changed concurrently. Retry.',
+              code: PackageErrorCode.CONCURRENT_MODIFICATION,
+            },
+          },
+        },
+      },
+    },
   })
   @ResponseMessage('Package updated successfully')
   update(
@@ -202,11 +293,45 @@ export class PackagesController {
   @ApiOperation({ summary: 'Change package status only' })
   @ApiOkResponse({ description: 'Updated package.' })
   @ApiBadRequestResponse({
-    description: 'Only status ACTIVE or INACTIVE is accepted.',
+    description:
+      'Only status ACTIVE or INACTIVE is accepted. DTO validation uses data.errors without a package code.',
   })
-  @ApiNotFoundResponse({ description: 'Package not found.' })
+  @ApiNotFoundResponse({
+    description: 'Package not found.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'Package not found.',
+        code: PackageErrorCode.NOT_FOUND,
+      },
+    },
+  })
   @ApiConflictResponse({
-    description: 'Package has a tenant registration and cannot be deactivated.',
+    description:
+      'Package has a tenant registration and cannot be deactivated, or changed concurrently.',
+    content: {
+      'application/json': {
+        examples: {
+          inUse: {
+            value: {
+              success: false,
+              data: null,
+              message: 'Package is used by a tenant registration.',
+              code: PackageErrorCode.IN_USE,
+            },
+          },
+          concurrentModification: {
+            value: {
+              success: false,
+              data: null,
+              message: 'Package changed concurrently. Retry.',
+              code: PackageErrorCode.CONCURRENT_MODIFICATION,
+            },
+          },
+        },
+      },
+    },
   })
   @ResponseMessage('Package status updated successfully')
   updateStatus(
@@ -234,8 +359,21 @@ export class PackagesController {
       },
     },
   })
-  @ApiBadRequestResponse({ description: 'Invalid selectedIds.' })
-  @ApiConflictResponse({ description: 'A package gained a registration reference.' })
+  @ApiBadRequestResponse({
+    description:
+      'Invalid selectedIds. DTO validation uses data.errors without a package code.',
+  })
+  @ApiConflictResponse({
+    description: 'A package gained a registration reference.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'Package has a tenant registration.',
+        code: PackageErrorCode.IN_USE,
+      },
+    },
+  })
   @ResponseMessage('Packages deleted successfully')
   deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
     return this.packages.deleteMany(request.session?.userId, dto.selectedIds);
@@ -252,8 +390,41 @@ export class PackagesController {
   })
   @ApiConflictResponse({
     description: 'Package is active or referenced by a registration.',
+    content: {
+      'application/json': {
+        examples: {
+          deleteNotAllowed: {
+            value: {
+              success: false,
+              data: null,
+              message:
+                'Only inactive packages without registrations can be deleted.',
+              code: PackageErrorCode.DELETE_NOT_ALLOWED,
+            },
+          },
+          inUse: {
+            value: {
+              success: false,
+              data: null,
+              message: 'Package has a tenant registration.',
+              code: PackageErrorCode.IN_USE,
+            },
+          },
+        },
+      },
+    },
   })
-  @ApiNotFoundResponse({ description: 'Package not found.' })
+  @ApiNotFoundResponse({
+    description: 'Package not found.',
+    schema: {
+      example: {
+        success: false,
+        data: null,
+        message: 'Package not found.',
+        code: PackageErrorCode.NOT_FOUND,
+      },
+    },
+  })
   @ResponseMessage('Package deleted successfully')
   delete(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
     return this.packages.delete(request.session?.userId, id);
