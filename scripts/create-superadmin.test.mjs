@@ -11,6 +11,7 @@ test('creates an active superadmin with an Argon2 password hash', async () => {
     async connect() {},
     async query(sql, values) {
       assert.match(sql, /'SUPERADMIN'/);
+      assert.match(sql, /tenant_id IS NULL/);
       assert.match(sql, /ON CONFLICT \(email\) DO NOTHING/);
       parameters = values;
       return { rowCount: 1, rows: [{ id: 'id-1' }] };

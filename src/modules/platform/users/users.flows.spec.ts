@@ -106,7 +106,7 @@ describe('Tenant user API lifecycle without database', () => {
     },
     packages: { findUnique: vi.fn(async () => ({ max_users: maxUsers })) },
     roles: {
-      findUnique: vi.fn(async ({ where }) => ({ id: roles.get(where.code) })),
+      findFirst: vi.fn(async ({ where }) => where.tenant_id === null ? { id: roles.get(where.code) } : null),
     },
   };
   const prisma = {

@@ -312,7 +312,9 @@ export class UsersRepository {
   }
 
   private async findRoleId(tx: Transaction, code: string) {
-    const role = await tx.roles.findUnique({ where: { code } });
+    const role = await tx.roles.findFirst({
+      where: { code, tenant_id: null },
+    });
     if (!role) throw new ConflictException('Requested role is missing.');
     return role.id;
   }

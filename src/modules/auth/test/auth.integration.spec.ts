@@ -52,6 +52,9 @@ redisSuite('Redis-backed authentication', () => {
       })
       .overrideProvider(PrismaService)
       .useValue({
+        $transaction(callback: (tx: unknown) => Promise<unknown>) {
+          return callback(this);
+        },
         users: {
           findUnique: async ({
             where,
@@ -65,9 +68,7 @@ redisSuite('Redis-backed authentication', () => {
             const { password_hash: _passwordHash, role, ...identity } = user;
             return {
               ...identity,
-              roles: role
-                ? { code: role }
-                : null,
+              roles: role ? { code: role } : null,
             };
           },
         },
@@ -101,7 +102,9 @@ redisSuite('Redis-backed authentication', () => {
       .send({ email: user.email, password: 'correct-password' })
       .expect(200);
     expect(login.body).toEqual({
-      success: true, data: null, message: 'Đăng nhập thành công',
+      success: true,
+      data: null,
+      message: 'Đăng nhập thành công',
     });
     expect(String(login.headers['set-cookie'])).toContain('HttpOnly');
     const originalCookie = login.headers['set-cookie'];

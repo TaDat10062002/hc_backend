@@ -81,7 +81,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
     tenants: { findUnique: vi.fn() },
     tenant_registrations: { findUnique: vi.fn() },
     packages: { findUnique: vi.fn() },
-    roles: { findUnique: vi.fn() },
+    roles: { findFirst: vi.fn() },
   };
   const transaction = vi.fn();
   const repository = new UsersRepository({
@@ -105,7 +105,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
       package_id: pkg,
     });
     tx.packages.findUnique.mockResolvedValue({ id: pkg, max_users: 10 });
-    tx.roles.findUnique.mockResolvedValue({ id: 'role-admin' });
+    tx.roles.findFirst.mockResolvedValue({ id: 'role-admin' });
     transaction.mockImplementation(async (callback) =>
       typeof callback === 'function' ? callback(tx) : Promise.all(callback),
     );
@@ -143,6 +143,9 @@ describe('UsersRepository (mock transactions; no database)', () => {
 
   it('creates with one remaining slot, role lookup and only a hash in persisted data', async () => {
     await perform(repository, create);
+    expect(tx.roles.findFirst).toHaveBeenCalledWith({
+      where: { code: 'EDITOR', tenant_id: null },
+    });
     expect(tx.users.create).toHaveBeenCalledWith({
       data: {
         name: 'An',
@@ -153,6 +156,13 @@ describe('UsersRepository (mock transactions; no database)', () => {
         status: 'ACTIVE',
       },
       select: userSelect,
+    });
+  });
+
+  it('uses the shared ADMIN role when creating an admin', async () => {
+    await perform(repository, { ...create, role: 'ADMIN' });
+    expect(tx.roles.findFirst).toHaveBeenCalledWith({
+      where: { code: 'ADMIN', tenant_id: null },
     });
   });
 

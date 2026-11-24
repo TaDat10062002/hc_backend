@@ -198,8 +198,8 @@ export class TenantRegistrationsRepository {
       const isFree = registration.packages.code === 'HC_FREE';
       if (!isFree && (!startedAt || !endedAt))
         throw new BadRequestException('startedAt and endedAt are required for this package.');
-      const role = await tx.roles.findUnique({
-        where: { code: 'ADMIN' },
+      const role = await tx.roles.findFirst({
+        where: { code: 'ADMIN', tenant_id: null },
         select: { id: true },
       });
 

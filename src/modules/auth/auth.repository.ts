@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
 
 @Injectable()
@@ -10,31 +11,53 @@ export class AuthRepository {
   }
 
   async findIdentityById(userId: string) {
-    const user = await this.prisma.users.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        avatar_url: true,
-        status: true,
-        roles: {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const user = await tx.users.findUnique({
+          where: { id: userId },
           select: {
-            code: true,
+            id: true,
+            email: true,
+            name: true,
+            avatar_url: true,
+            status: true,
+            roles: {
+              select: {
+                code: true,
+                tenant_id: true,
+                role_permissions: { select: { code: true } },
+              },
+            },
+            tenant_id: true,
+            tenants: {
+              select: {
+                tenant_permissions: { select: { permission_code: true } },
+              },
+            },
           },
-        },
-        tenant_id: true,
-      },
-    });
+        });
 
-    if (!user) return null;
-    const { roles, ...identity } = user;
-    return {
-      ...identity,
-      tenantId: identity.tenant_id,
-      role: roles?.code ?? null,
-      permissions: {},
-    };
+        if (!user) return null;
+        const { roles, tenants, ...identity } = user;
+        const allowed = new Set(
+          tenants?.tenant_permissions.map((p) => p.permission_code) ?? [],
+        );
+        const permissions: Record<string, boolean> = Object.fromEntries(
+          roles?.tenant_id && roles.tenant_id === identity.tenant_id
+            ? roles.role_permissions
+                .filter((p) => allowed.has(p.code))
+                .map((p) => [p.code, true])
+            : [],
+        );
+        return {
+          ...identity,
+          tenantId: identity.tenant_id,
+          role: roles?.code ?? null,
+          permissions,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   updateProfile(

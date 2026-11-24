@@ -13,3 +13,9 @@ Chuyển gói giữ nguyên trạng thái đăng ký và user; cập nhật gói
 Áp dụng migration `20261119010000_allow_undated_tenant_activation` và `20261119020000_allow_open_ended_free_period` trước khi triển khai. Đăng ký chỉ có hai trạng thái `PENDING`, `ACTIVE`. `PENDING` có hai ngày null; `ACTIVE` có thể có hai ngày null hoặc ngày bắt đầu với ngày kết thúc nullable; nếu có ngày kết thúc thì bắt đầu không được sau kết thúc. Kích hoạt ban đầu giữ nguyên: `HC_FREE` lưu hai ngày null, gói khác yêu cầu đủ hai ngày.
 
 API kích hoạt ban đầu chỉ nhận `PENDING`; nâng/hạ gói chỉ nhận `ACTIVE`. Schema, mapper, bộ lọc và Swagger sử dụng đúng hai trạng thái trên.
+
+## Tích hợp quyền tenant RBAC
+
+Role tenant lưu cấu hình trong role_permissions; quyền hiệu lực là giao với tenant_permissions hiện hành. changePackage chỉ thay snapshot trong transaction có khóa đăng ký, giữ role/user/quyền cấu hình. Ví dụ cấu hình A/B/C: snapshot A/B/C → A/B → A/B/C/D cho hiệu lực A/B/C → A/B → A/B/C, không tự cấp D. Mỗi lần đọc identity/auth/me đọc database nhất quán, không dùng quyền session/cache cũ và không yêu cầu đăng nhập lại. Lỗi Redis không duy trì quyền đã thu hồi.
+
+Hạ Pro tự động chưa triển khai. Worker tương lai phải dùng cùng khóa đăng ký, giữ cấu hình role và để resolver đọc snapshot đã commit. Guard permission trên toàn bộ API cũ không thuộc change này. Chi tiết hợp đồng trong [tenant-rbac.md](tenant-rbac.md).

@@ -25,6 +25,7 @@ async function bootstrap() {
     SwaggerModule.setup('docs', app, swaggerDocument, {
       useGlobalPrefix: true,
       customSiteTitle: 'Helpcenter API Docs',
+      swaggerOptions: { tagsSorter: 'alpha' },
     });
   }
 

@@ -12,7 +12,7 @@ import { ResponseMessage } from '../../../common/response/response-message.decor
 import { SystemPermissionsService } from './system-permissions.service.js';
 
 @Controller('system-permissions')
-@ApiTags('System permissions')
+@ApiTags('Superadmin - System permissions')
 export class SystemPermissionsController {
   constructor(private readonly permissions: SystemPermissionsService) {}
 

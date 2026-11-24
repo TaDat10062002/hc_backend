@@ -4,6 +4,8 @@ import { AuthRepository } from '../auth.repository.js';
 describe('AuthRepository identity', () => {
   const findUnique = vi.fn();
   const repository = new AuthRepository({
+    $transaction: async (callback: (tx: unknown) => Promise<unknown>) =>
+      callback({ users: { findUnique } }),
     users: { findUnique },
   } as unknown as PrismaService);
 
@@ -28,5 +30,34 @@ describe('AuthRepository identity', () => {
   it('returns null for a missing user', async () => {
     findUnique.mockResolvedValue(null);
     await expect(repository.findIdentityById('missing')).resolves.toBeNull();
+  });
+
+  it('intersects configured codes and snapshot only for the same tenant', async () => {
+    const user = {
+      id: 'user-1',
+      tenant_id: 'tenant-1',
+      roles: {
+        code: 'SUPPORT',
+        tenant_id: 'tenant-1',
+        role_permissions: [{ code: 'A' }, { code: 'B' }],
+      },
+      tenants: {
+        tenant_permissions: [
+          { permission_code: 'B' },
+          { permission_code: 'C' },
+        ],
+      },
+    };
+    findUnique.mockResolvedValue(user);
+    expect((await repository.findIdentityById('user-1'))?.permissions).toEqual({
+      B: true,
+    });
+    findUnique.mockResolvedValue({
+      ...user,
+      roles: { ...user.roles, tenant_id: 'other' },
+    });
+    expect((await repository.findIdentityById('user-1'))?.permissions).toEqual(
+      {},
+    );
   });
 });

@@ -18,7 +18,7 @@ export async function createSuperadmin(config, client) {
   try {
     const result = await client.query(
       `INSERT INTO users (email, name, password_hash, status, tenant_id, role_id)
-       SELECT $1, $2, $3, 'ACTIVE', NULL, id FROM roles WHERE code = 'SUPERADMIN'
+       SELECT $1, $2, $3, 'ACTIVE', NULL, id FROM roles WHERE code = 'SUPERADMIN' AND tenant_id IS NULL
        ON CONFLICT (email) DO NOTHING RETURNING id`,
       [email.trim().toLowerCase(), name.trim(), passwordHash],
     );

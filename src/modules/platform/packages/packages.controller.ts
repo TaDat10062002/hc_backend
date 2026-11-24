@@ -37,7 +37,7 @@ import {
 import { PackagesService } from './packages.service.js';
 
 @Controller('packages')
-@ApiTags('Packages')
+@ApiTags('Superadmin - Packages')
 @ApiCookieAuth('helpcenter.sid')
 @ApiUnauthorizedResponse({
   description: 'Session missing, invalid, or account inactive.',

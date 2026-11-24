@@ -20,6 +20,7 @@ model tenants {
   email                String                @unique(map: "tenants_email_unique")
   tenant_permissions   tenant_permissions[]
   tenant_registrations tenant_registrations?
+  roles                roles[]
   users                users?
 
   @@index([created_at(sort: Desc), id(sort: Desc)], map: "tenants_active_created_at_id_idx", where: raw("(status = 'ACTIVE'::tenant_status)"))
@@ -44,15 +45,33 @@ model users {
 
   @@unique([id, tenant_id])
   @@index([tenant_id, status])
+  @@index([role_id])
   @@index([created_at(sort: Desc), id(sort: Desc)])
 }
 
 model roles {
-  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code        String  @unique
-  name        String
-  description String?
-  users       users[]
+  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String?            @db.Uuid
+  code             String
+  name             String
+  description      String?
+  created_at       DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime           @default(now()) @db.Timestamptz(6)
+  tenants          tenants?           @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  role_permissions role_permissions[]
+  users            users[]
+
+  @@unique([tenant_id, code], map: "roles_tenant_id_code_key")
+  @@unique([code], map: "roles_system_code_unique", where: raw("(tenant_id IS NULL)"))
+  @@index([tenant_id, created_at(sort: Desc), id(sort: Desc)], map: "roles_tenant_created_at_id_idx")
+}
+
+model role_permissions {
+  role_id String @db.Uuid
+  code    String @db.VarChar(100)
+  roles   roles  @relation(fields: [role_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([role_id, code])
 }
 
 model system_permissions {

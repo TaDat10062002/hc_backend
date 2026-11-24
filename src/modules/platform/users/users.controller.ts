@@ -53,7 +53,7 @@ const response = (data: unknown) => ({
 });
 
 @Controller('users')
-@ApiTags('Tenant users')
+@ApiTags('Superadmin - Tenant users')
 @ApiCookieAuth('helpcenter.sid')
 @ApiUnauthorizedResponse({
   description: 'Missing/invalid session or inactive account.',

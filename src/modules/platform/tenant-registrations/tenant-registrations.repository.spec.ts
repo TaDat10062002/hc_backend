@@ -205,7 +205,7 @@ describe('TenantRegistrationsRepository', () => {
           } }] } }),
         update: vi.fn().mockResolvedValue({ id, status: 'ACTIVE' }),
       },
-      roles: { findUnique: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
+      roles: { findFirst: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
       users: { create: vi.fn().mockResolvedValue({ id: 'admin-1' }) },
       tenant_permissions: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     };
@@ -213,7 +213,7 @@ describe('TenantRegistrationsRepository', () => {
       (callback as (value: typeof tx) => Promise<unknown>)(tx));
     const result = await repository.activate(id, started, ended, 'argon2-hash');
     expect(result.kind).toBe('activated');
-    expect(tx.roles.findUnique).toHaveBeenCalledWith({ where: { code: 'ADMIN' }, select: { id: true } });
+    expect(tx.roles.findFirst).toHaveBeenCalledWith({ where: { code: 'ADMIN', tenant_id: null }, select: { id: true } });
     expect(tx.users.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ email: 'contact@acme.com', name: 'Acme', tenant_id: tenantId, role_id: 'role-admin', password_hash: 'argon2-hash' }),
       select: expect.not.objectContaining({ password_hash: true }),
@@ -245,7 +245,7 @@ describe('TenantRegistrationsRepository', () => {
         findUnique: vi.fn().mockResolvedValue(registration),
         update: vi.fn().mockResolvedValue({ id, status: 'ACTIVE', started_at: null, ended_at: null }),
       },
-      roles: { findUnique: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
+      roles: { findFirst: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
       users: { create: vi.fn().mockResolvedValue({ id: 'admin-1' }) },
       tenant_permissions: { createMany: vi.fn() },
     };
@@ -289,7 +289,7 @@ describe('TenantRegistrationsRepository', () => {
         tenants: { name: 'Acme', email: 'contact@acme.com' },
         packages: { code: 'PRO', package_permissions: [{ system_permissions: { code: 'user.read', name: 'Xem', description: 'Xem', group_code: 'user', display_order: 10 } }] },
       }), update: vi.fn() },
-      roles: { findUnique: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
+      roles: { findFirst: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
       users: { create: vi.fn().mockResolvedValue({ id: 'admin-1' }) },
       tenant_permissions: { createMany: vi.fn().mockRejectedValue(new Error('write failed')) },
     };
@@ -311,7 +311,7 @@ describe('TenantRegistrationsRepository', () => {
         })),
         update: vi.fn().mockImplementation(async () => { status = 'ACTIVE'; return { id, status }; }),
       },
-      roles: { findUnique: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
+      roles: { findFirst: vi.fn().mockResolvedValue({ id: 'role-admin' }) },
       users: { create: vi.fn().mockResolvedValue({ id: 'admin-1' }) },
       tenant_permissions: { createMany: vi.fn() },
     };
