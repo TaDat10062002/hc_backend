@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { authError, AuthErrorCode } from './auth-errors.js';
+import { authError, AuthErrorCode } from './errors/auth-errors.js';
 import { hash, verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';

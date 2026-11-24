@@ -4,12 +4,10 @@ import {
   TenantRbacRepository,
   type RbacContext,
 } from './tenant-rbac.repository.js';
-import type {
-  BulkRoleDto,
-  CreateRoleDto,
-  ListRolesDto,
-  UpdateRoleDto,
-} from './dto/role.dto.js';
+import type { BulkRoleDto } from './dto/bulk-role.dto.js';
+import type { CreateRoleDto } from './dto/create-role.dto.js';
+import type { ListRolesDto } from './dto/list-roles.dto.js';
+import type { UpdateRoleDto } from './dto/update-role.dto.js';
 @Injectable()
 export class TenantRbacService {
   private readonly logger = new Logger(TenantRbacService.name);

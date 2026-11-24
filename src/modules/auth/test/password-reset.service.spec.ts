@@ -3,7 +3,7 @@ import nodemailer from 'nodemailer';
 import type { ConfigService } from '@nestjs/config';
 import type { AuthRepository } from '../auth.repository.js';
 import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
-import { PasswordResetService } from '../password-reset.service.js';
+import { PasswordResetService } from '../services/password-reset.service.js';
 import { EmailService } from '../../../infrastructure/email/email.service.js';
 
 describe('PasswordResetService', () => {

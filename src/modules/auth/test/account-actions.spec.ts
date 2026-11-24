@@ -3,7 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import type { Request, Response } from 'express';
 import { AuthController } from '../auth.controller.js';
 import type { AuthService } from '../auth.service.js';
-import type { PasswordResetService } from '../password-reset.service.js';
+import type { PasswordResetService } from '../services/password-reset.service.js';
 import { UpdateProfileDto } from '../dto/update-profile.dto.js';
 import { UpdatePasswordDto } from '../dto/update-password.dto.js';
 

@@ -25,14 +25,12 @@ import {
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { ResponseMessage } from '../../../common/response/response-message.decorator.js';
-import {
-  BulkDeleteUsersDto,
-  BulkRestoreUsersDto,
-  CreateUserDto,
-  ListUsersQueryDto,
-  UserPasswordDto,
-  UserStatusDto,
-} from './dto/user.dto.js';
+import { BulkDeleteUsersDto } from './dto/bulk-delete-users.dto.js';
+import { BulkRestoreUsersDto } from './dto/bulk-restore-users.dto.js';
+import { CreateUserDto } from './dto/create-user.dto.js';
+import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
+import { UserPasswordDto } from './dto/user-password.dto.js';
+import { UserStatusDto } from './dto/user-status.dto.js';
 import { UsersService } from './users.service.js';
 
 const user = {

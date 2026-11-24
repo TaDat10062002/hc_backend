@@ -7,15 +7,13 @@ import {
 import { Prisma } from '../../../generated/prisma/client.js';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
-import {
-  CreateTenantDto,
-  ListTenantsQueryDto,
-  ListActiveTenantsQueryDto,
-  UpdateTenantDto,
-  UpdateTenantStatusDto,
-} from './dto/tenant.dto.js';
+import { CreateTenantDto } from './dto/create-tenant.dto.js';
+import { ListTenantsQueryDto } from './dto/list-tenants-query.dto.js';
+import { ListActiveTenantsQueryDto } from './dto/list-active-tenants-query.dto.js';
+import { UpdateTenantDto } from './dto/update-tenant.dto.js';
+import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
 import { TenantsRepository } from './tenants.repository.js';
-import { decodeTenantCursor, encodeTenantCursor } from './tenant-cursor.js';
+import { decodeTenantCursor, encodeTenantCursor } from './utils/tenant-cursor.js';
 
 const CACHE_VERSION_KEY = 'tenants:cache:version';
 const CACHE_TTL_SECONDS = 60 * 60;

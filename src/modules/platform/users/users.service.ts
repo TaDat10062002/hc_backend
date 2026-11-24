@@ -11,15 +11,13 @@ import { hash } from 'argon2';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
-import {
-  BulkDeleteUsersDto,
-  BulkRestoreUsersDto,
-  CreateUserDto,
-  ListUsersQueryDto,
-  UpdateUserDto,
-  UserPasswordDto,
-  UserStatusDto,
-} from './dto/user.dto.js';
+import { BulkDeleteUsersDto } from './dto/bulk-delete-users.dto.js';
+import { BulkRestoreUsersDto } from './dto/bulk-restore-users.dto.js';
+import { CreateUserDto } from './dto/create-user.dto.js';
+import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
+import { UpdateUserDto } from './dto/update-user.dto.js';
+import { UserPasswordDto } from './dto/user-password.dto.js';
+import { UserStatusDto } from './dto/user-status.dto.js';
 import { UsersRepository, type UserRow } from './users.repository.js';
 
 const CACHE_VERSION_KEY = 'users:cache:version';

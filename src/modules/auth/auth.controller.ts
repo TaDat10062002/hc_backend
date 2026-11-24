@@ -10,15 +10,13 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
-import { SESSION_COOKIE_NAME } from './session.service.js';
+import { SESSION_COOKIE_NAME } from './services/session.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { UpdatePasswordDto } from './dto/update-password.dto.js';
-import {
-  ForgotPasswordDto,
-  ResetPasswordDto,
-} from './dto/password-reset.dto.js';
-import { PasswordResetService } from './password-reset.service.js';
+import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { PasswordResetService } from './services/password-reset.service.js';
 import { ResponseMessage } from '../../common/response/response-message.decorator.js';
 import {
   ApiBadRequestResponse,

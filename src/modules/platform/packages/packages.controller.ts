@@ -28,12 +28,10 @@ import {
 } from '@nestjs/swagger';
 import { ResponseMessage } from '../../../common/response/response-message.decorator.js';
 import { BulkDeleteDto } from '../../../common/dto/bulk-delete.dto.js';
-import {
-  CreatePackageDto,
-  ListPackagesQueryDto,
-  UpdatePackageDto,
-  UpdatePackageStatusDto,
-} from './dto/package.dto.js';
+import { CreatePackageDto } from './dto/create-package.dto.js';
+import { ListPackagesQueryDto } from './dto/list-packages-query.dto.js';
+import { UpdatePackageDto } from './dto/update-package.dto.js';
+import { UpdatePackageStatusDto } from './dto/update-package-status.dto.js';
 import { PackagesService } from './packages.service.js';
 
 @Controller('packages')

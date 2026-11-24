@@ -5,8 +5,8 @@ import { EmailModule } from '../../infrastructure/email/email.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { AuthRepository } from './auth.repository.js';
-import { SessionService } from './session.service.js';
-import { PasswordResetService } from './password-reset.service.js';
+import { SessionService } from './services/session.service.js';
+import { PasswordResetService } from './services/password-reset.service.js';
 
 @Module({
   imports: [PrismaModule, RedisModule, EmailModule],

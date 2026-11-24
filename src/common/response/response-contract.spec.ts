@@ -5,7 +5,7 @@ import request from 'supertest';
 import { HttpExceptionFilter } from '../filters/http-exception.filter.js';
 import { SuccessResponseInterceptor } from './success-response.interceptor.js';
 import { ResponseMessage } from './response-message.decorator.js';
-import { authError, AuthErrorCode } from '../../modules/auth/auth-errors.js';
+import { authError, AuthErrorCode } from '../../modules/auth/errors/auth-errors.js';
 
 @Controller('contract')
 class ContractController {

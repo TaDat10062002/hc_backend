@@ -8,13 +8,11 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { hash } from 'argon2';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
-import {
-  ActivateTenantRegistrationDto,
-  CreateTenantRegistrationDto,
-  ListTenantRegistrationsQueryDto,
-  UpdateTenantRegistrationDto,
-  UpgradeTenantRegistrationDto,
-} from './dto/tenant-registration.dto.js';
+import { ActivateTenantRegistrationDto } from './dto/activate-tenant-registration.dto.js';
+import { CreateTenantRegistrationDto } from './dto/create-tenant-registration.dto.js';
+import { ListTenantRegistrationsQueryDto } from './dto/list-tenant-registrations-query.dto.js';
+import { UpdateTenantRegistrationDto } from './dto/update-tenant-registration.dto.js';
+import { UpgradeTenantRegistrationDto } from './dto/upgrade-tenant-registration.dto.js';
 import { TenantRegistrationsRepository } from './tenant-registrations.repository.js';
 
 type DetailRow = NonNullable<

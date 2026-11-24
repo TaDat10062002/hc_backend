@@ -28,13 +28,11 @@ import {
 } from '@nestjs/swagger';
 import { ResponseMessage } from '../../../common/response/response-message.decorator.js';
 import { BulkDeleteDto } from '../../../common/dto/bulk-delete.dto.js';
-import {
-  ActivateTenantRegistrationDto,
-  CreateTenantRegistrationDto,
-  ListTenantRegistrationsQueryDto,
-  UpdateTenantRegistrationDto,
-  UpgradeTenantRegistrationDto,
-} from './dto/tenant-registration.dto.js';
+import { ActivateTenantRegistrationDto } from './dto/activate-tenant-registration.dto.js';
+import { CreateTenantRegistrationDto } from './dto/create-tenant-registration.dto.js';
+import { ListTenantRegistrationsQueryDto } from './dto/list-tenant-registrations-query.dto.js';
+import { UpdateTenantRegistrationDto } from './dto/update-tenant-registration.dto.js';
+import { UpgradeTenantRegistrationDto } from './dto/upgrade-tenant-registration.dto.js';
 import { TenantRegistrationsService } from './tenant-registrations.service.js';
 
 const registrationExample = {

@@ -4,7 +4,7 @@ import {
   type tenant_status,
 } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
-import type { TenantCursor } from './tenant-cursor.js';
+import type { TenantCursor } from './utils/tenant-cursor.js';
 
 @Injectable()
 export class TenantsRepository {

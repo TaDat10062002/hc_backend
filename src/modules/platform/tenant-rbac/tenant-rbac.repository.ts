@@ -8,13 +8,11 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
-import type {
-  BulkRoleDto,
-  CreateRoleDto,
-  ListRolesDto,
-  UpdateRoleDto,
-} from './dto/role.dto.js';
-import { decodeRoleCursor, encodeRoleCursor } from './role-cursor.js';
+import type { BulkRoleDto } from './dto/bulk-role.dto.js';
+import type { CreateRoleDto } from './dto/create-role.dto.js';
+import type { ListRolesDto } from './dto/list-roles.dto.js';
+import type { UpdateRoleDto } from './dto/update-role.dto.js';
+import { decodeRoleCursor, encodeRoleCursor } from './utils/role-cursor.js';
 type Tx = Prisma.TransactionClient;
 export interface RbacContext {
   actorId: string;

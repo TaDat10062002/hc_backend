@@ -7,7 +7,7 @@ import request from 'supertest';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { AuthModule } from '../auth.module.js';
-import { SessionService } from '../session.service.js';
+import { SessionService } from '../services/session.service.js';
 import { SuccessResponseInterceptor } from '../../../common/response/success-response.interceptor.js';
 
 const redisUrl = process.env.TEST_REDIS_URL;

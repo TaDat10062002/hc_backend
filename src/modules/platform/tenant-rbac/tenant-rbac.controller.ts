@@ -30,14 +30,12 @@ import {
 } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { isUUID } from 'class-validator';
-import {
-  BulkRoleDto,
-  CreateRoleDto,
-  DeleteRolesDto,
-  EmptyRbacQueryDto,
-  ListRolesDto,
-  UpdateRoleDto,
-} from './dto/role.dto.js';
+import { BulkRoleDto } from './dto/bulk-role.dto.js';
+import { CreateRoleDto } from './dto/create-role.dto.js';
+import { DeleteRolesDto } from './dto/delete-roles.dto.js';
+import { EmptyRbacQueryDto } from './dto/empty-rbac-query.dto.js';
+import { ListRolesDto } from './dto/list-roles.dto.js';
+import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { TenantRbacService } from './tenant-rbac.service.js';
 const roleExample = {
   id: '11111111-1111-4111-8111-111111111111',

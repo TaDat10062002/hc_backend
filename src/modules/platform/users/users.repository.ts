@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
-import type { UpdateUserDto } from './dto/user.dto.js';
+import type { UpdateUserDto } from './dto/update-user.dto.js';
 
 export const userSelect = {
   id: true,

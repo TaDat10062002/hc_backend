@@ -7,12 +7,10 @@ import {
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
-import {
-  CreatePackageDto,
-  ListPackagesQueryDto,
-  UpdatePackageDto,
-  UpdatePackageStatusDto,
-} from './dto/package.dto.js';
+import { CreatePackageDto } from './dto/create-package.dto.js';
+import { ListPackagesQueryDto } from './dto/list-packages-query.dto.js';
+import { UpdatePackageDto } from './dto/update-package.dto.js';
+import { UpdatePackageStatusDto } from './dto/update-package-status.dto.js';
 import { PackagesRepository } from './packages.repository.js';
 
 const CACHE_VERSION_KEY = 'packages:cache:version';

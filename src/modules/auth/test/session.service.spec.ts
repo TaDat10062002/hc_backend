@@ -2,7 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import express from 'express';
 import request from 'supertest';
 import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
-import { SessionService } from '../session.service.js';
+import { SessionService } from '../services/session.service.js';
 
 describe('rolling sessions', () => {
   it('renews the cookie and Redis TTL on different APIs without modifying the session', async () => {
