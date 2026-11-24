@@ -16,7 +16,7 @@ describe('Bulk restore to ACTIVE without database', () => {
     ids.map((id, i) => ({
       id,
       tenant_id: tenantIds[i],
-      roles: { code: 'EDITOR' },
+      roles: { code: 'EDITOR' } as { code: string } | null,
       name: 'An',
       email: `${i}@example.com`,
       avatar_url: null,
@@ -70,7 +70,7 @@ describe('Bulk restore to ACTIVE without database', () => {
           (row) =>
             row.tenant_id === where.tenant_id &&
             row.status === 'ACTIVE' &&
-            row.roles.code === 'ADMIN' &&
+            row.roles?.code === 'ADMIN' &&
             row.id !== where.id?.not,
         ) ?? null,
     );
@@ -130,6 +130,15 @@ describe('Bulk restore to ACTIVE without database', () => {
     },
   );
 
+  it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('preserves tenant and role on bulk restore for %s', async (role) => {
+    rows[0].roles = role === null ? null : { code: role };
+    const before = structuredClone(rows);
+    await service.bulkRestore('admin', { ids });
+    rows.forEach((row, i) => expect(row).toEqual({
+      ...before[i], status: 'ACTIVE', updated_at: expect.any(Date),
+    }));
+  });
+
   it('counts the entire batch against capacity and rolls back the first restore', async () => {
     rows[1].tenant_id = rows[0].tenant_id;
     tx.packages.findUnique.mockResolvedValue({ max_users: 1 });
@@ -144,7 +153,7 @@ describe('Bulk restore to ACTIVE without database', () => {
   it('rejects two DELETED ADMINs from one tenant and rolls back the first', async () => {
     rows[1].tenant_id = rows[0].tenant_id;
     rows.forEach((row) => {
-      row.roles.code = 'ADMIN';
+      row.roles!.code = 'ADMIN';
     });
     await expect(service.bulkRestore('admin', { ids })).rejects.toThrow(
       'ACTIVE ADMIN',
@@ -155,7 +164,7 @@ describe('Bulk restore to ACTIVE without database', () => {
   });
 
   it('rejects an existing ACTIVE ADMIN', async () => {
-    rows[0].roles.code = 'ADMIN';
+    rows[0].roles!.code = 'ADMIN';
     tx.users.findFirst.mockResolvedValue({ id: randomUUID() });
     await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject({
       status: 409,

@@ -13,7 +13,7 @@ type UserWrite =
       name: string;
       email: string;
       tenant_id: string;
-      role: 'ADMIN' | 'EDITOR';
+      role_id: string;
       password_hash: string;
     }
   | { kind: 'update'; data: UpdateUserDto }
@@ -46,6 +46,8 @@ const id = '11111111-1111-4111-8111-111111111111';
 const tenant = '22222222-2222-4222-8222-222222222222';
 const target = '33333333-3333-4333-8333-333333333333';
 const pkg = '44444444-4444-4444-8444-444444444444';
+const editorRoleId = '55555555-5555-4555-8555-555555555555';
+const adminRoleId = '66666666-6666-4666-8666-666666666666';
 const row = () => ({
   id,
   tenant_id: tenant,
@@ -62,7 +64,7 @@ const create = {
   name: 'An',
   email: 'an@example.com',
   tenant_id: tenant,
-  role: 'EDITOR',
+  role_id: editorRoleId,
   password_hash: 'test-hash',
 } as const;
 
@@ -105,7 +107,10 @@ describe('UsersRepository (mock transactions; no database)', () => {
       package_id: pkg,
     });
     tx.packages.findUnique.mockResolvedValue({ id: pkg, max_users: 10 });
-    tx.roles.findFirst.mockResolvedValue({ id: 'role-admin' });
+    tx.roles.findFirst.mockImplementation(async ({ where }) => {
+      const code = where.id === adminRoleId ? 'ADMIN' : (where.code ?? 'EDITOR');
+      return { id: code === 'ADMIN' ? adminRoleId : editorRoleId, code };
+    });
     transaction.mockImplementation(async (callback) =>
       typeof callback === 'function' ? callback(tx) : Promise.all(callback),
     );
@@ -144,14 +149,18 @@ describe('UsersRepository (mock transactions; no database)', () => {
   it('creates with one remaining slot, role lookup and only a hash in persisted data', async () => {
     await perform(repository, create);
     expect(tx.roles.findFirst).toHaveBeenCalledWith({
-      where: { code: 'EDITOR', tenant_id: null },
+      where: {
+        id: editorRoleId,
+        OR: [{ tenant_id: tenant }, { tenant_id: null }],
+      },
+      select: { id: true, code: true },
     });
     expect(tx.users.create).toHaveBeenCalledWith({
       data: {
         name: 'An',
         email: 'an@example.com',
         tenant_id: tenant,
-        role_id: 'role-admin',
+        role_id: editorRoleId,
         password_hash: 'test-hash',
         status: 'ACTIVE',
       },
@@ -160,10 +169,44 @@ describe('UsersRepository (mock transactions; no database)', () => {
   });
 
   it('uses the shared ADMIN role when creating an admin', async () => {
-    await perform(repository, { ...create, role: 'ADMIN' });
+    await perform(repository, { ...create, role_id: adminRoleId });
     expect(tx.roles.findFirst).toHaveBeenCalledWith({
-      where: { code: 'ADMIN', tenant_id: null },
+      where: {
+        id: adminRoleId,
+        OR: [{ tenant_id: tenant }, { tenant_id: null }],
+      },
+      select: { id: true, code: true },
     });
+    expect(tx.users.create.mock.lastCall?.[0].data.role_id).toBe(adminRoleId);
+    expect(tx.users.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenant_id: tenant, status: 'ACTIVE', roles: { is: { code: 'ADMIN' } } },
+    }));
+  });
+
+  it('creates with the selected custom role and reads it inside the admission transaction', async () => {
+    const roleId = '77777777-7777-4777-8777-777777777777';
+    tx.roles.findFirst.mockResolvedValue({ id: roleId, code: 'SUPPORT' });
+    await perform(repository, { ...create, role_id: roleId });
+    expect(tx.users.create.mock.lastCall?.[0].data).toMatchObject({
+      tenant_id: tenant, role_id: roleId, status: 'ACTIVE',
+    });
+    expect(tx.users.findFirst).not.toHaveBeenCalled();
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.roles.findFirst.mock.invocationCallOrder[0]);
+    expect(tx.users.count.mock.invocationCallOrder[0]).toBeLessThan(tx.roles.findFirst.mock.invocationCallOrder[0]);
+    expect(tx.roles.findFirst.mock.invocationCallOrder[0]).toBeLessThan(tx.users.create.mock.invocationCallOrder[0]);
+  });
+
+  it('returns 404 for a missing or out-of-scope role without writing', async () => {
+    tx.roles.findFirst.mockResolvedValue(null);
+    await expect(perform(repository, create)).rejects.toMatchObject({ status: 404 });
+    expect(tx.users.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects the SUPERADMIN role without writing', async () => {
+    tx.roles.findFirst.mockResolvedValue({ id: editorRoleId, code: 'SUPERADMIN' });
+    await expect(perform(repository, create)).rejects.toMatchObject({ status: 400 });
+    expect(tx.users.create).not.toHaveBeenCalled();
   });
 
   it.each(['create', 'restore'] as const)(
@@ -208,7 +251,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
     expect(tx.users.create).not.toHaveBeenCalled();
   });
 
-  it.each(['ADMIN', 'EDITOR', null])('blocks tenant changes for role %s in every status', async (role) => {
+  it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('blocks tenant changes for role %s in every status', async (role) => {
     for (const status of ['ACTIVE', 'INACTIVE']) {
       current = { ...row(), status, roles: role === null ? null : { code: role } } as unknown as ReturnType<typeof row>;
       await expect(repository.update(id, { tenant_id: target, name: 'Changed', role: 'ADMIN' })).rejects.toThrow('User cannot change tenant');
@@ -227,6 +270,20 @@ describe('UsersRepository (mock transactions; no database)', () => {
       ),
     ).rejects.toThrow('User cannot change tenant');
     expect(tx.users.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('preserves tenant on every lifecycle operation for role %s', async (role) => {
+    current = { ...row(), roles: role === null ? null : { code: role } } as unknown as ReturnType<typeof row>;
+    await repository.setStatus(id, 'INACTIVE');
+    await repository.updatePassword(id, 'test-hash');
+    await repository.delete(id);
+    current!.status = 'DELETED';
+    await repository.restore(id);
+    expect(tx.users.update).toHaveBeenCalledTimes(4);
+    for (const [args] of tx.users.update.mock.calls) {
+      expect(args.data).not.toHaveProperty('tenant_id');
+      expect(args.data).not.toHaveProperty('role_id');
+    }
   });
 
   it('does not enforce admission on same-tenant edits or ACTIVE/INACTIVE changes', async () => {
@@ -255,7 +312,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
       if (kind === 'restore') current!.status = 'DELETED';
       const op =
         kind === 'create'
-          ? { ...create, role: 'ADMIN' as const }
+          ? { ...create, role_id: adminRoleId }
           : kind === 'promote'
             ? { kind: 'update' as const, data: { role: 'ADMIN' as const } }
             : kind === 'activate'
@@ -423,7 +480,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
       tx.users.update.mockImplementation(save);
       const op =
         kind === 'create'
-          ? { ...create, role: 'ADMIN' as const }
+          ? { ...create, role_id: adminRoleId }
           : kind === 'promote'
             ? { kind: 'update' as const, data: { role: 'ADMIN' as const } }
             : kind === 'activate'

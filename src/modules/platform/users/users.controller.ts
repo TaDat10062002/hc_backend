@@ -61,7 +61,7 @@ const response = (data: unknown) => ({
 @ApiForbiddenResponse({ description: 'Requires ACTIVE SUPERADMIN.' })
 @ApiBadRequestResponse({
   description:
-    'Invalid input, unknown fields, invalid date/range, role or pagination.',
+    'Invalid input, unknown fields, invalid role_id UUID, forbidden SUPERADMIN role or pagination.',
   content: {
     'application/json': {
       example: {
@@ -74,7 +74,7 @@ const response = (data: unknown) => ({
 })
 @ApiNotFoundResponse({
   description:
-    'User is missing or outside tenant-user scope; target tenant is missing.',
+    'User is missing or outside tenant-user scope; target tenant or role is missing, or role belongs to another tenant.',
   content: {
     'application/json': {
       example: { success: false, data: null, message: 'User not found.' },
@@ -151,7 +151,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Create an ACTIVE tenant user',
     description:
-      'Target tenant and registration must be ACTIVE, package must exist, capacity must be available. Email is globally unique including DELETED users.',
+      'Requires name, email, password, tenant_id and role_id (UUID). Use a role from the tenant role cursor or a system role other than SUPERADMIN. The old role field and confirmPassword are rejected; tenant_id remains required. Target tenant and registration must be ACTIVE, package must exist, capacity must be available. Email is globally unique including DELETED users. Existing ADMIN checks and tenant-registration activation remain unchanged.',
   })
   @ApiCreatedResponse({ content: response(user) })
   @ResponseMessage('User created successfully')

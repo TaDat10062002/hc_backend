@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -32,7 +33,7 @@ type CreateUserData = {
   name: string;
   email: string;
   tenant_id: string;
-  role: 'ADMIN' | 'EDITOR';
+  role_id: string;
   password_hash: string;
 };
 type Transaction = Prisma.TransactionClient;
@@ -67,15 +68,24 @@ export class UsersRepository {
     return this.transaction(async (tx) => {
       await this.lockTenants(tx, [data.tenant_id]);
       await this.checkAdmission(tx, data.tenant_id);
-      const roleId = await this.findRoleId(tx, data.role);
-      await this.checkActiveAdmin(tx, data.tenant_id, data.role, 'ACTIVE');
+      const role = await tx.roles.findFirst({
+        where: {
+          id: data.role_id,
+          OR: [{ tenant_id: data.tenant_id }, { tenant_id: null }],
+        },
+        select: { id: true, code: true },
+      });
+      if (!role) throw new NotFoundException('Role not found.');
+      if (role.code === 'SUPERADMIN')
+        throw new BadRequestException('SUPERADMIN cannot be assigned to a tenant user.');
+      await this.checkActiveAdmin(tx, data.tenant_id, role.code, 'ACTIVE');
       return tx.users.create({
         data: {
           name: data.name,
           email: data.email,
           password_hash: data.password_hash,
           tenant_id: data.tenant_id,
-          role_id: roleId,
+          role_id: role.id,
           status: 'ACTIVE',
         },
         select: userSelect,

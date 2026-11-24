@@ -34,13 +34,23 @@ describe('Tenant user API lifecycle without database', () => {
   const destination = '33333333-3333-4333-8333-333333333333';
   const noPackage = '44444444-4444-4444-8444-444444444444';
   const roles = new Map([
-    ['ADMIN', 'admin-role'],
-    ['EDITOR', 'editor-role'],
+    ['ADMIN', '55555555-5555-4555-8555-555555555555'],
+    ['EDITOR', '66666666-6666-4666-8666-666666666666'],
+    ['SUPPORT', '77777777-7777-4777-8777-777777777777'],
+    ['FOREIGN', '88888888-8888-4888-8888-888888888888'],
+    ['SUPERADMIN', '99999999-9999-4999-8999-999999999999'],
+  ]);
+  const roleRows = new Map([
+    [roles.get('ADMIN')!, { id: roles.get('ADMIN')!, code: 'ADMIN', tenant_id: null }],
+    [roles.get('EDITOR')!, { id: roles.get('EDITOR')!, code: 'EDITOR', tenant_id: null }],
+    [roles.get('SUPPORT')!, { id: roles.get('SUPPORT')!, code: 'SUPPORT', tenant_id: source }],
+    [roles.get('FOREIGN')!, { id: roles.get('FOREIGN')!, code: 'SUPPORT', tenant_id: destination }],
+    [roles.get('SUPERADMIN')!, { id: roles.get('SUPERADMIN')!, code: 'SUPERADMIN', tenant_id: null }],
   ]);
   let maxUsers = 10;
   const view = (u: Stored) => ({
     ...u,
-    roles: { code: u.role_id === roles.get('ADMIN') ? 'ADMIN' : 'EDITOR' },
+    roles: { code: roleRows.get(u.role_id)!.code },
   });
   const tx = {
     $queryRaw: vi.fn(async () => []),
@@ -106,7 +116,11 @@ describe('Tenant user API lifecycle without database', () => {
     },
     packages: { findUnique: vi.fn(async () => ({ max_users: maxUsers })) },
     roles: {
-      findFirst: vi.fn(async ({ where }) => where.tenant_id === null ? { id: roles.get(where.code) } : null),
+      findFirst: vi.fn(async ({ where }) => {
+        const role = roleRows.get(where.id);
+        return role && where.OR.some((scope: { tenant_id: string | null }) => scope.tenant_id === role.tenant_id)
+          ? role : null;
+      }),
     },
   };
   const prisma = {
@@ -136,7 +150,7 @@ describe('Tenant user API lifecycle without database', () => {
         name: 'An',
         email,
         tenant_id,
-        role,
+        role_id: roles.get(role),
         password: 'initial-password',
       });
   beforeAll(async () => {
@@ -172,6 +186,50 @@ describe('Tenant user API lifecycle without database', () => {
     maxUsers = 10;
   });
 
+  it('accepts a selected tenant role and preserves it across status, password, delete and restore', async () => {
+    const created = await create('support@example.com', source, 'SUPPORT').expect(201);
+    const id = created.body.data.id;
+    expect(created.body.data).toMatchObject({ tenant_id: source, role: 'SUPPORT', status: 'ACTIVE' });
+    const detail = await api().get(`/api/v1/users/${id}`).expect(200);
+    expect(detail.body.data.role).toBe('SUPPORT');
+    await api().patch(`/api/v1/users/${id}/status`).send({ status: 'INACTIVE' }).expect(200);
+    await api().patch(`/api/v1/users/${id}/password`).send({ newPassword: 'changed-password' }).expect(200);
+    await api().delete(`/api/v1/users/${id}`).expect(200);
+    await api().post(`/api/v1/users/${id}/restore`).expect(200);
+    expect(stored.get(id)).toMatchObject({ tenant_id: source, role_id: roles.get('SUPPORT'), status: 'ACTIVE' });
+    expect(JSON.stringify(detail.body)).not.toContain('password');
+  });
+
+  it('rejects missing, foreign and SUPERADMIN roles without writing', async () => {
+    for (const [role_id, status] of [
+      [randomUUID(), 404],
+      [roles.get('FOREIGN')!, 404],
+      [roles.get('SUPERADMIN')!, 400],
+    ] as const) {
+      await api().post('/api/v1/users').send({
+        name: 'An', email: 'invalid-role@example.com', password: 'initial-password', tenant_id: source, role_id,
+      }).expect(status);
+      expect(stored.size).toBe(0);
+    }
+  });
+
+  it('retains ADMIN uniqueness when the role is selected by ID across create, activation and restore', async () => {
+    const created = await create('first-admin@example.com', source, 'ADMIN').expect(201);
+    const firstId = created.body.data.id;
+    await create('second-admin@example.com', source, 'ADMIN').expect(409);
+    expect(stored.size).toBe(1);
+    await api().patch(`/api/v1/users/${firstId}/status`).send({ status: 'INACTIVE' }).expect(200);
+    const second = await create('second-admin@example.com', source, 'ADMIN').expect(201);
+    await api().patch(`/api/v1/users/${firstId}/status`).send({ status: 'ACTIVE' }).expect(409);
+    expect(stored.get(firstId)!.status).toBe('INACTIVE');
+    await api().delete(`/api/v1/users/${firstId}`).expect(200);
+    await api().post(`/api/v1/users/${firstId}/restore`).expect(409);
+    expect(stored.get(firstId)!.status).toBe('DELETED');
+    await api().delete(`/api/v1/users/${second.body.data.id}`).expect(200);
+    await api().post(`/api/v1/users/${firstId}/restore`).expect(200);
+    expect(stored.get(firstId)).toMatchObject({ role_id: roles.get('ADMIN'), tenant_id: source, status: 'ACTIVE' });
+  });
+
   it('enforces tenant eligibility, roles, transfers, capacity, passwords and restore across routes', async () => {
     await create('nogroup@example.com', noPackage).expect(409);
     expect(stored.size).toBe(0);
@@ -180,7 +238,7 @@ describe('Tenant user API lifecycle without database', () => {
     for (const body of [{ name: 'Changed' }, { role: 'ADMIN' }, { role: 'EDITOR', tenant_id: destination }, { tenant_id: destination }]) {
       await api().patch(`/api/v1/users/${id}`).send(body).expect(404);
     }
-    expect(stored.get(id)).toMatchObject({ tenant_id: source, role_id: 'editor-role' });
+    expect(stored.get(id)).toMatchObject({ tenant_id: source, role_id: roles.get('EDITOR') });
     const admin = await create(
       'admin@example.com',
       source,

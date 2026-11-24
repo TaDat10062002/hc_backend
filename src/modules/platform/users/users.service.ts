@@ -138,7 +138,7 @@ export class UsersService {
         name: dto.name,
         email: dto.email,
         tenant_id: dto.tenant_id,
-        role: dto.role,
+        role_id: dto.role_id,
         password_hash: passwordHash,
       });
     } catch (error) {
@@ -154,7 +154,6 @@ export class UsersService {
         );
       }
 
-      console.log(error);
       if (error instanceof HttpException) throw error;
       // Prisma errors can include the write arguments (including password_hash).
       // Do not pass them to the application's logging exception filter.

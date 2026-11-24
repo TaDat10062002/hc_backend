@@ -19,6 +19,7 @@ import { HttpExceptionFilter } from '../../../common/filters/http-exception.filt
 const id = '11111111-1111-4111-8111-111111111111';
 const tenant = '22222222-2222-4222-8222-222222222222';
 const target = '33333333-3333-4333-8333-333333333333';
+const roleId = '55555555-5555-4555-8555-5555555555ab';
 const row = () => ({
   id,
   tenant_id: tenant,
@@ -62,7 +63,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     name: ' An ',
     email: ' An@Example.com ',
     tenant_id: tenant,
-    role: 'EDITOR',
+    role_id: roleId,
     password: 'initial-password',
   };
   beforeAll(async () => {
@@ -364,15 +365,20 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       name: 'An',
       email: 'an@example.com',
       tenant_id: tenant,
-      role: 'EDITOR',
+      role_id: roleId,
     });
     expect(op).not.toHaveProperty('password');
+    expect(op).not.toHaveProperty('role');
     expect(await verify(op.password_hash, create.password)).toBe(true);
     expect(JSON.stringify(response.body)).not.toContain('password');
   });
 
   it.each([
     { role: 'SUPERADMIN' },
+    { role: 'EDITOR' },
+    { role_id: 'EDITOR' },
+    { role_id: null },
+    { confirmPassword: 'initial-password' },
     { name: ' ' },
     { email: 'bad' },
     { tenant_id: 'bad' },
@@ -395,6 +401,50 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     ])
       expect(method).not.toHaveBeenCalled();
   });
+
+  it.each(['name', 'email', 'password', 'tenant_id', 'role_id'] as const)(
+    'requires %s even when the other create fields are valid',
+    async (field) => {
+      const body = { ...create };
+      delete (body as Partial<typeof create>)[field];
+      await api().post('/api/v1/users').set('x-session', 'yes').send(body).expect(400);
+      expect(repository.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects the legacy role payload without role_id', async () => {
+    const { role_id: _roleId, ...body } = create;
+    await api().post('/api/v1/users').set('x-session', 'yes')
+      .send({ ...body, role: 'EDITOR' }).expect(400);
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
+  it('normalizes role and tenant UUIDs and preserves the supplied password', async () => {
+    const tenantId = 'abcdefab-abcd-4abc-8abc-abcdefabcdef';
+    const password = '  valid password  ';
+    await api().post('/api/v1/users').set('x-session', 'yes')
+      .send({ ...create, role_id: roleId.toUpperCase(), tenant_id: tenantId.toUpperCase(), password }).expect(201);
+    const persisted = repository.create.mock.lastCall?.[0];
+    expect(persisted).toMatchObject({ role_id: roleId, tenant_id: tenantId });
+    expect(await verify(persisted.password_hash, password)).toBe(true);
+  });
+
+  it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])(
+    'keeps the removed PATCH route unavailable for role %s without writes or cache cleanup',
+    async (role) => {
+      for (const status of ['ACTIVE', 'INACTIVE']) {
+        repository.findById.mockResolvedValue({ ...row(), status, roles: role ? { code: role } : null });
+        for (const tenant_id of [tenant, target]) {
+          await api().patch(`/api/v1/users/${id}`).set('x-session', 'yes')
+            .send({ tenant_id, role_id: roleId, role: 'EDITOR', name: 'Changed' }).expect(404);
+        }
+      }
+      expect(repository.findById).not.toHaveBeenCalled();
+      expect(repository.update).not.toHaveBeenCalled();
+      expect(del).not.toHaveBeenCalled();
+      expect(incr).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     {},
@@ -468,28 +518,31 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     }
   });
 
-  it('does not expose or log database write arguments on unexpected failure', async () => {
-    repository.updatePassword.mockRejectedValue(
+  it.each(['create', 'password'] as const)('does not expose or log %s arguments on unexpected failure', async (action) => {
+    const method = action === 'create' ? repository.create : repository.updatePassword;
+    method.mockRejectedValue(
       new Error('password_hash=private-hash newPassword=private-password'),
     );
     const errorLog = vi
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => {});
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      const result = await api()
-        .patch(`/api/v1/users/${id}/password`)
-        .set('x-session', 'yes')
-        .send({ newPassword: 'private-password' })
-        .expect(500);
+      const call = action === 'create'
+        ? api().post('/api/v1/users').send({ ...create, password: 'private-password' })
+        : api().patch(`/api/v1/users/${id}/password`).send({ newPassword: 'private-password' });
+      const result = await call.set('x-session', 'yes').expect(500);
       expect(result.body).toEqual({
         success: false,
         data: null,
         message: 'Internal server error',
       });
       expect(JSON.stringify(errorLog.mock.calls)).not.toContain('private-');
+      expect(consoleLog).not.toHaveBeenCalled();
       expect(del).not.toHaveBeenCalled();
     } finally {
       errorLog.mockRestore();
+      consoleLog.mockRestore();
     }
   });
 
@@ -694,6 +747,12 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     expect(paths).toHaveLength(7);
     expect(doc.paths['/api/v1/users/{id}']?.patch).toBeUndefined();
     expect(doc.paths['/api/v1/users']?.post?.responses['201']).toBeDefined();
+    const schema = doc.components?.schemas?.CreateUserDto;
+    expect(schema && 'properties' in schema ? schema.required?.slice().sort() : []).toEqual(
+      ['name', 'email', 'password', 'tenant_id', 'role_id'].sort(),
+    );
+    expect(schema && 'properties' in schema ? schema.properties?.role_id : undefined).toMatchObject({ format: 'uuid' });
+    expect(schema && 'properties' in schema ? schema.properties : {}).not.toHaveProperty('role');
     for (const [, path] of paths)
       for (const op of Object.values(path ?? {})) {
         if (typeof op === 'object' && op && 'responses' in op) {

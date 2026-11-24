@@ -18,7 +18,7 @@ describe('Bulk user deletion without database', () => {
     ids.map((id, i) => ({
       id,
       tenant_id: tenants[i],
-      roles: { code: i ? 'ADMIN' : 'EDITOR' },
+      roles: { code: i ? 'ADMIN' : 'EDITOR' } as { code: string } | null,
       name: 'An',
       email: `${i}@example.com`,
       avatar_url: null,
@@ -115,6 +115,15 @@ describe('Bulk user deletion without database', () => {
       expect(row.updated_at.getTime()).toBeGreaterThan(0);
     });
     expect(del).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('preserves tenant and role on bulk deletion for %s', async (role) => {
+    rows[0].roles = role === null ? null : { code: role };
+    const before = structuredClone(rows);
+    await service.bulkDelete('admin', { ids });
+    rows.forEach((row, i) => expect(row).toEqual({
+      ...before[i], status: 'DELETED', updated_at: expect.any(Date),
+    }));
   });
 
   it.each(['missing', 'outside-scope', 'disappeared', 'deleted'] as const)(

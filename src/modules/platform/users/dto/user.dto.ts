@@ -70,9 +70,15 @@ export class CreateUserDto {
   @IsUUID()
   tenant_id: string;
 
-  @ApiProperty({ enum: ['ADMIN', 'EDITOR'] })
-  @IsIn(['ADMIN', 'EDITOR'])
-  role: 'ADMIN' | 'EDITOR';
+  @ApiProperty({
+    format: 'uuid',
+    description: 'ID of a role belonging to the target tenant or a system role other than SUPERADMIN. Replaces role; tenant_id is still required.',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.toLowerCase() : value,
+  )
+  @IsUUID()
+  role_id: string;
 }
 
 export class UpdateUserDto {

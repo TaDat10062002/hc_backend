@@ -8,13 +8,15 @@ Change này chỉ bao gồm backend. Tài liệu frontend sẽ được tạo ri
 
 ## Thay đổi
 
-- Thêm API quản lý tenant user dành cho SUPERADMIN: tạo, xem chi tiết, chỉ xem thông tin sau khi tạo; chọn role ADMIN/EDITOR khi tạo, đổi trạng thái, xóa mềm, khôi phục về ACTIVE và đặt lại mật khẩu trực tiếp.
+- Thêm API quản lý tenant user dành cho SUPERADMIN: tạo, xem chi tiết, chỉ xem thông tin sau khi tạo; chọn role bằng role_id khi tạo, đổi trạng thái, xóa mềm, khôi phục về ACTIVE và đặt lại mật khẩu trực tiếp. POST /api/v1/users nhận role_id là UUID thay cho role ADMIN/EDITOR cố định; tra role trong database, cho phép role thuộc tenant đích hoặc role hệ thống không phải SUPERADMIN, không tự gán role mặc định.
+- Phạm vi chỉnh body tạo user chỉ là thay role thành role_id; giữ name, email, password và tenant_id như hiện tại. Frontend chọn role qua API cursor role theo tenant_id; backend vẫn nhận tenant_id trong body, không suy ra tenant từ role_id. Mọi xử lý của luồng tạo ADMIN giữ nguyên.
 - Thêm POST /api/v1/users/bulk-delete cho SUPERADMIN xóa mềm từ 1 đến 100 user mỗi lần; danh sách ID không trùng nhau, xử lý nguyên tử và không xóa một phần khi có lỗi.
 - Thêm POST /api/v1/users/bulk-restore cho SUPERADMIN khôi phục 1–100 user DELETED về ACTIVE trong một transaction; kiểm tra hạn mức và ADMIN ACTIVE cho cả batch, giữ tenant/role và không khôi phục một phần khi có lỗi.
 - Danh sách user phân trang theo trang; tìm tên hoặc email; lọc tenant_id, trạng thái, khoảng ngày tạo và ngày cập nhật; mặc định created_at giảm dần, tiếp đến id giảm dần.
 - Xóa endpoint PATCH /api/v1/users/:id; không cho chỉnh sửa tên/email/role/avatar/tenant sau khi tạo. Khi tạo hoặc khôi phục, tenant đích phải ACTIVE, có đăng ký ACTIVE và đủ hạn mức gói; số user tính hạn mức gồm ACTIVE và INACTIVE, kể cả ADMIN.
-- Tenant của user được cố định sau khi tạo: SUPERADMIN không được chuyển user sang tenant khác với mọi role, kể cả ADMIN, EDITOR, role null hoặc user từng là ADMIN rồi được hạ xuống EDITOR. Không có ngoại lệ theo lịch sử role hay trạng thái user.
+- Tenant của user được cố định sau khi tạo: SUPERADMIN không được chuyển user sang tenant khác với mọi role, kể cả ADMIN, EDITOR, role tùy chỉnh, role null hoặc user từng là ADMIN rồi được hạ xuống EDITOR. Không có ngoại lệ theo lịch sử role hay trạng thái user.
 - Mỗi tenant có tối đa một ADMIN ACTIVE; kiểm tra khi tạo, kích hoạt và khôi phục, kể cả các request đồng thời.
+- Giữ nguyên logic tạo ADMIN: role_id trỏ đến ADMIN vẫn chịu điều kiện tenant/gói, hạn mức và ràng buộc ADMIN ACTIVE hiện có; luồng kích hoạt đăng ký tenant tiếp tục tự tra role hệ thống ADMIN và tạo tài khoản như hiện tại, không yêu cầu client truyền role_id.
 - Thêm GET /api/v1/tenants/active phân trang cursor, chỉ lấy tenant ACTIVE, tối đa 100 bản ghi mỗi lần.
 
 ## Khả năng

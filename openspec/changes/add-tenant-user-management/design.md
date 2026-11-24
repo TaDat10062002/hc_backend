@@ -14,17 +14,17 @@ Xem proposal.md về mục đích và hai spec trong specs/ về hợp đồng. 
 
 ### Tenant cố định cho mọi role
 
-SUPERADMIN không được chuyển user sang tenant khác, áp dụng cho ADMIN, EDITOR và role null, kể cả tài khoản từng là ADMIN rồi được hạ xuống EDITOR. Quy tắc dựa trên quan hệ user–tenant cố định sau khi tạo, không dựa vào role hiện tại hoặc lịch sử role; không cần thêm cờ từng là ADMIN. Các thao tác cập nhật, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn/hàng loạt phải giữ tenant_id.
+SUPERADMIN không được chuyển user sang tenant khác, áp dụng cho ADMIN, EDITOR, role tùy chỉnh và role null, kể cả tài khoản từng là ADMIN rồi được hạ xuống EDITOR. Quy tắc dựa trên quan hệ user–tenant cố định sau khi tạo, không dựa vào role hiện tại hoặc lịch sử role; không cần thêm cờ từng là ADMIN. Các thao tác cập nhật, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn/hàng loạt phải giữ tenant_id.
 
 Xóa hẳn endpoint PATCH /api/v1/users/:id khỏi controller và Swagger. Mọi request đến route này trả 404, không ghi dữ liệu hay dọn cache, bất kể body, role hoặc trạng thái. Form chi tiết chỉ xem, khóa mọi trường và không có nút lưu; form tạo vẫn cho nhập dữ liệu. Endpoint trạng thái và mật khẩu riêng vẫn được giữ.
 
 ### 1. Hợp đồng API và các mặc định kỹ thuật
 
-Tái sử dụng SuperadminAuthService.authorize trên mọi route; query tài khoản thực tế trước khi truy cập dữ liệu. Tất cả truy vấn user đều giới hạn tenant_id khác null và role không phải SUPERADMIN; tài khoản role null có tenant vẫn nằm trong phạm vi, và giữ nguyên role khi sửa tên.
+Tái sử dụng SuperadminAuthService.authorize trên mọi route; query tài khoản thực tế trước khi truy cập dữ liệu. Tất cả truy vấn user đều giới hạn tenant_id khác null và role không phải SUPERADMIN; tài khoản role null có tenant vẫn nằm trong phạm vi. Không cung cấp API sửa tên hoặc role trong module này sau khi tạo.
 
 | Phương thức | Đường dẫn dưới /api/v1 | Nội dung |
 | --- | --- | --- |
-| POST | /users | name, email, password, tenant_id, role; mặc định ACTIVE |
+| POST | /users | name, email, password, tenant_id, role_id (UUID); mặc định ACTIVE |
 | GET | /users | page, limit, search, status, tenant_id, created_from/to, updated_from/to |
 | GET | /users/:id | Chi tiết, gồm user DELETED |
 | PATCH | /users/:id | Đã xóa; request trả 404 |
@@ -40,7 +40,13 @@ Các tên trường, user tạo mới ACTIVE, độ dài mật khẩu 10–128 v
 
 DTO tạo user phải từ chối field lạ và UUID sai, chuẩn hóa tên/email theo schema. Không công bố endpoint cập nhật thông tin user. Response chỉ map trường công khai, không serialize password_hash. 400 cho sai input tại các endpoint còn lại; 404 cho route đã xóa hoặc tài nguyên không tồn tại/ngoài phạm vi; 409 cho trùng email, trạng thái, hạn mức hoặc ADMIN xung đột.
 
-Body POST /api/v1/users đối chiếu với user-form-dialog.tsx và createPayload: bắt buộc name, email, password, tenant_id, role ADMIN/EDITOR. confirmPassword chỉ dùng tại giao diện, không thuộc body API. Trim name, trim và hạ chữ email, mật khẩu giữ nguyên với độ dài 10–128 ký tự. Ví dụ: { "name": "Nguyễn Văn An", "email": "an@example.com", "password": "MatKhauMau123!", "tenant_id": "550e8400-e29b-41d4-a716-446655440000", "role": "EDITOR" }.
+Body POST /api/v1/users bắt buộc name, email, password, tenant_id và role_id. role_id là UUID, được chuẩn hóa chữ thường như tenant_id; thiếu, null hoặc sai UUID trả 400. Field role cũ, confirmPassword và field lạ đều trả 400, kể cả khi đã gửi role_id hợp lệ. confirmPassword chỉ dùng tại giao diện. Trim name, trim và hạ chữ email, mật khẩu giữ nguyên với độ dài 10–128 ký tự. Ví dụ: { "name": "Nguyễn Văn An", "email": "an@example.com", "password": "MatKhauMau123!", "tenant_id": "550e8400-e29b-41d4-a716-446655440000", "role_id": "550e8400-e29b-41d4-a716-446655440001" }; các UUID chỉ minh họa, role_id thực tế lấy từ database.
+
+Service truyền role_id xuống repository; không đổi lại thành enum ADMIN/EDITOR hoặc tự gán role mặc định. Trong transaction tạo user, tra roles bằng id sau khi khóa đăng ký/tenant; role phải thuộc đúng tenant_id đích hoặc là role hệ thống có tenant_id null. Role không tồn tại hoặc thuộc tenant khác trả 404; role có code SUPERADMIN trả 400, không ghi dữ liệu. Không giới hạn role hợp lệ bằng danh sách code ADMIN/EDITOR cố định. Dùng id đã tra để ghi users.role_id và code thực tế của role để áp dụng kiểm tra ADMIN hiện có. Response giữ hợp đồng trường role hiện tại; thay đổi này chỉ thay cách chọn role trong request.
+
+Phạm vi chỉnh body hiện tại chỉ thay field role thành role_id; giữ name, email, password và tenant_id cùng validation hiện có. Frontend gọi API cursor role theo tenant_id đã chọn rồi gửi ID role trong role_id. Backend vẫn yêu cầu tenant_id trong body và kiểm tra phạm vi role theo tenant đó; không bỏ tenant_id hoặc suy ra tenant từ role_id, kể cả khi role có tenant_id. Với ADMIN, mọi xử lý sau khi xác định role, cùng luồng tự tạo ADMIN khi kích hoạt đăng ký, giữ nguyên như hiện tại.
+
+Việc đổi payload phía frontend theo role_id sẽ được mô tả trong frontend/openspec riêng; các tham chiếu form/createPayload chỉ dùng để phối hợp hợp đồng, không mở rộng phạm vi triển khai của backend change này. Tái sử dụng API cursor role đã có của Tenant RBAC, không thêm hoặc đổi hợp đồng endpoint cursor trong change này.
 
 Theo quyết định mới, không còn PATCH /api/v1/users/:id. Frontend bỏ lời gọi service cập nhật, khóa toàn bộ trường của user hiện hữu và chỉ hiển thị chi tiết. Tạo user, đổi trạng thái, đặt mật khẩu, xóa và khôi phục giữ endpoint riêng.
 
@@ -52,11 +58,11 @@ Khóa đăng ký dùng chung điểm tuần tự hóa với changePackage hiện
 
 Số user được tính là count tenant_id với status IN (ACTIVE, INACTIVE), không phụ thuộc role. Tạo/khôi phục tăng một suất. Đổi ACTIVE/INACTIVE không bị chặn chỉ vì đang quá hạn mức, bởi không tăng số lượng. Các điều kiện tenant ACTIVE/đăng ký ACTIVE chỉ áp dụng cho hai thao tác tiếp nhận đã chốt; không tự mở rộng sang đổi trạng thái user hiện có.
 
-Kiểm tra ADMIN ACTIVE khi tạo, kích hoạt và khôi phục. Không cung cấp PATCH sửa tên, role hoặc tenant. Mọi lỗi rollback toàn bộ.
+Kiểm tra ADMIN ACTIVE khi tạo, kích hoạt và khôi phục. Khi POST /users nhận role_id trỏ đến ADMIN, vẫn thực hiện điều kiện tenant/đăng ký/gói, count ACTIVE+INACTIVE, kiểm tra ADMIN ACTIVE và ánh xạ xung đột về 409 như hiện tại; không bỏ qua kiểm tra vì client gửi UUID. Role tùy chỉnh không bị coi là ADMIN. Không cung cấp PATCH sửa tên, role hoặc tenant. Mọi lỗi rollback toàn bộ.
 
-Bổ sung unique index có điều kiện trên users(tenant_id) cho status ACTIVE và role_id của ADMIN. Vì role_id được sinh khác nhau giữa môi trường, migration tra roles.code='ADMIN' rồi dùng UUID thực tế để tạo predicate; không hard-code UUID từ máy phát triển và không thêm cột role trùng lặp. Nếu thiếu role ADMIN hoặc đã có nhiều ADMIN ACTIVE cùng tenant, migration dừng với thông tin định danh cần xử lý, không tự hạ role/trạng thái. Hiện không có API sửa/xóa danh mục role; UUID ADMIN là tham chiếu ổn định. Index bảo vệ cả đường tạo ADMIN từ kích hoạt tenant; map lỗi unique tương ứng về 409.
+Bổ sung unique index có điều kiện trên users(tenant_id) cho status ACTIVE và role_id của ADMIN. Vì role_id được sinh khác nhau giữa môi trường, migration tra roles.code='ADMIN' và tenant_id null rồi dùng UUID thực tế để tạo predicate; không hard-code UUID từ máy phát triển và không thêm cột role trùng lặp. Nếu thiếu role ADMIN hoặc đã có nhiều ADMIN ACTIVE cùng tenant, migration dừng với thông tin định danh cần xử lý, không tự hạ role/trạng thái. Tenant RBAC quản lý role tùy chỉnh nhưng bảo vệ role hệ thống ADMIN; UUID ADMIN vẫn là tham chiếu ổn định. Index bảo vệ cả đường tạo ADMIN từ kích hoạt tenant; map lỗi unique tương ứng về 409. Việc nhận role_id không yêu cầu đổi index hoặc migration hiện có.
 
-Luồng kích hoạt đăng ký hiện có khóa đăng ký trước tạo ADMIN; giữ thứ tự này, kiểm tra tương thích index mới và rollback khi xung đột. Không thêm đường bỏ qua hạn mức. Hạ Pro tự động chưa triển khai: phối hợp khi change đó được áp dụng, giữ ngoại lệ cho phép tồn tại user vượt Free sau hạ tự động; module mới vẫn chặn thao tác tăng user khi tenant đã đầy. Không sửa artifact của change đó.
+Luồng kích hoạt đăng ký hiện có khóa đăng ký trước tạo ADMIN; giữ nguyên hợp đồng, tự tra role hệ thống với code ADMIN và tenant_id null rồi tạo user, không nhận thêm role_id từ client và không dùng role tùy chỉnh thay ADMIN. Giữ thứ tự khóa, dữ liệu tài khoản, mật khẩu, snapshot quyền, response, tương thích index và rollback khi xung đột như hiện tại. Không thêm đường bỏ qua hạn mức. Hạ Pro tự động chưa triển khai: phối hợp khi change đó được áp dụng, giữ ngoại lệ cho phép tồn tại user vượt Free sau hạ tự động; module mới vẫn chặn thao tác tăng user khi tenant đã đầy. Không sửa artifact của change đó.
 
 ### 2.1. Xóa mềm hàng loạt
 

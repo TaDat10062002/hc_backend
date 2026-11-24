@@ -22,22 +22,50 @@ Mọi API /api/v1/users MUST yêu cầu session hợp lệ và tài khoản hi�
 - **THEN** API trả 404 và không thay đổi tài khoản; danh sách không chứa các tài khoản này
 
 ### Requirement: Tạo user trong tenant
-POST /api/v1/users MUST nhận name, email, password, tenant_id và role ADMIN hoặc EDITOR; tạo user ACTIVE. Tên MUST được trim và không rỗng; email MUST được trim, hạ chữ và hợp lệ; mật khẩu MUST dài 10–128 ký tự. Email MUST duy nhất toàn hệ thống, kể cả user DELETED. Response MUST không chứa mật khẩu hoặc password_hash.
+POST /api/v1/users MUST nhận name, email, password, tenant_id và role_id UUID; tạo user ACTIVE với role tra từ database thuộc tenant đích hoặc role hệ thống có tenant_id null. API MUST NOT cấp SUPERADMIN, giới hạn role bằng enum ADMIN/EDITOR hoặc tự gán role mặc định. Email MUST duy nhất toàn hệ thống, kể cả user DELETED. API MUST tuân thủ chuẩn hóa, validation và lỗi trong các kịch bản sau; response MUST không chứa mật khẩu hoặc password_hash.
 
 #### Scenario: Tạo thành công
-- **WHEN** dữ liệu hợp lệ, tenant đủ điều kiện tiếp nhận, còn suất và không vi phạm ADMIN ACTIVE
-- **THEN** API trả 201 với id, name, email, avatar_url, tenant_id, role, status, createdAt và updatedAt
+- **WHEN** dữ liệu hợp lệ, role_id trỏ đến role hợp lệ, tenant đủ điều kiện tiếp nhận, còn suất và không vi phạm ADMIN ACTIVE
+- **THEN** API ghi đúng users.role_id đã tra, trả 201 với id, name, email, avatar_url, tenant_id, role, status, createdAt và updatedAt; trường role trong response giữ hợp đồng hiện tại
 
 #### Scenario: Body tạo user theo form
-- **WHEN** tạo user với name, email, password, tenant_id và role ADMIN hoặc EDITOR
-- **THEN** API yêu cầu đủ năm trường, trim name, trim và hạ chữ email; confirmPassword chỉ dùng tại giao diện, gửi lên API sẽ trả 400
+- **WHEN** tạo user với name, email, password, tenant_id và role_id
+- **THEN** API yêu cầu đủ năm trường, trim name và không cho tên rỗng, trim và hạ chữ email rồi kiểm tra email hợp lệ, chuẩn hóa tenant_id và role_id về chữ thường; giữ nguyên mật khẩu dài 10–128 ký tự; confirmPassword chỉ dùng tại giao diện, gửi lên API sẽ trả 400
+
+#### Scenario: Chọn role qua cursor theo tenant
+- **WHEN** frontend lấy role từ API cursor của tenant đã chọn và gửi body tạo user
+- **THEN** body chỉ thay field role cũ thành role_id; name, email, password và tenant_id vẫn được gửi như hiện tại; backend kiểm tra role theo tenant_id trong body và giữ nguyên mọi xử lý của luồng tạo ADMIN
+
+#### Scenario: Không suy ra tenant từ role_id
+- **WHEN** request có role_id hợp lệ nhưng thiếu tenant_id, kể cả khi role thuộc một tenant cụ thể
+- **THEN** API trả 400 và không tạo user; không suy ra hoặc tự điền tenant_id từ role_id
+
+#### Scenario: Tạo user với role tùy chỉnh
+- **WHEN** role_id trỏ đến role thuộc tenant đích có code tùy chỉnh, chẳng hạn SUPPORT, và các điều kiện tạo user khác thỏa mãn
+- **THEN** API trả 201 và gán đúng role đã chọn, không đổi về EDITOR hoặc ADMIN
+
+#### Scenario: Tạo user với role hệ thống hợp lệ
+- **WHEN** role_id trỏ đến role hệ thống có tenant_id null, không mang code SUPERADMIN, và các điều kiện tạo user khác thỏa mãn
+- **THEN** API trả 201 và gán đúng role đó; nếu code là ADMIN thì áp dụng đầy đủ ràng buộc ADMIN hiện có
+
+#### Scenario: Role không tồn tại hoặc thuộc tenant khác
+- **WHEN** role_id đúng định dạng UUID nhưng không tồn tại hoặc thuộc tenant khác tenant_id trong request
+- **THEN** API trả 404, không tạo user và không lộ thông tin role của tenant khác
+
+#### Scenario: Không cho cấp SUPERADMIN
+- **WHEN** role_id trỏ đến role có code SUPERADMIN
+- **THEN** API trả 400 và không tạo user
+
+#### Scenario: Từ chối field role cũ
+- **WHEN** body chứa role dạng chuỗi, kể cả khi đồng thời có role_id hợp lệ
+- **THEN** API trả 400 và không ghi dữ liệu; client phải chọn role bằng role_id
 
 #### Scenario: Email đã được sử dụng
 - **WHEN** email sau chuẩn hóa đã thuộc tài khoản khác, kể cả đã xóa mềm
 - **THEN** API trả 409 và không tạo user
 
 #### Scenario: Dữ liệu không hợp lệ
-- **WHEN** thiếu trường bắt buộc, sai UUID/email/role/mật khẩu, tên rỗng hoặc gửi trường không được phép
+- **WHEN** thiếu trường bắt buộc, role_id null, sai UUID của tenant_id hoặc role_id, sai email/mật khẩu, tên rỗng hoặc gửi trường không được phép
 - **THEN** API trả 400 và không ghi dữ liệu
 
 ### Requirement: Điều kiện tenant tiếp nhận user
@@ -63,7 +91,15 @@ Tạo và khôi phục MUST kiểm tra số user sau thao tác không vượt ma
 - **THEN** không tính thêm một suất; vẫn kiểm tra ràng buộc ADMIN ACTIVE khi cần
 
 ### Requirement: ADMIN ACTIVE duy nhất trong tenant
-Mỗi tenant MUST có tối đa một ADMIN ACTIVE. Tạo ADMIN ACTIVE, kích hoạt ADMIN INACTIVE và khôi phục ADMIN DELETED MUST kiểm tra không có ADMIN ACTIVE khác trong tenant; vi phạm MUST trả 409. ADMIN INACTIVE hoặc DELETED MUST không chiếm suất ADMIN ACTIVE.
+Mỗi tenant MUST có tối đa một ADMIN ACTIVE. Tạo ADMIN ACTIVE, kích hoạt ADMIN INACTIVE và khôi phục ADMIN DELETED MUST kiểm tra không có ADMIN ACTIVE khác; vi phạm MUST trả 409. ADMIN INACTIVE hoặc DELETED MUST không chiếm suất ADMIN ACTIVE. Hệ thống MUST nhận diện ADMIN từ role thực tế trong database; nhận role_id MUST giữ nguyên logic ADMIN, điều kiện tiếp nhận, hạn mức và bảo vệ transaction/index hiện có.
+
+#### Scenario: Tạo ADMIN bằng role_id
+- **WHEN** POST /api/v1/users nhận role_id của role hệ thống ADMIN
+- **THEN** chỉ tạo ADMIN ACTIVE khi mọi điều kiện tiếp nhận và hạn mức thỏa mãn, tenant chưa có ADMIN ACTIVE khác; xung đột ADMIN trả 409 và không tạo user
+
+#### Scenario: Kích hoạt đăng ký tenant giữ nguyên luồng ADMIN
+- **WHEN** kích hoạt đăng ký tenant qua API hiện có mà không gửi role_id
+- **THEN** luồng vẫn tự tra role hệ thống ADMIN có tenant_id null, giữ cách tạo tài khoản/mật khẩu, snapshot quyền, response và xử lý xung đột/rollback hiện tại; không yêu cầu role_id hoặc dùng role tùy chỉnh do client lựa chọn
 
 #### Scenario: Tạo ADMIN thay thế
 - **WHEN** ADMIN trước đó INACTIVE hoặc DELETED và các điều kiện tạo user khác thỏa mãn
@@ -107,7 +143,7 @@ Danh sách user MUST hỗ trợ created_from, created_to, updated_from và updat
 Hệ thống MUST NOT cung cấp endpoint PATCH /api/v1/users/:id. Route MUST không xuất hiện trong Swagger. Request đến route đã xóa MUST trả 404, không cập nhật dữ liệu và không dọn cache identity. UI chi tiết user MUST khóa tất cả trường và không hiển thị nút lưu; form tạo user và các endpoint trạng thái, mật khẩu, xóa, khôi phục riêng MUST giữ nguyên chức năng.
 
 #### Scenario: Endpoint cập nhật thông tin đã xóa
-- **WHEN** gửi PATCH /api/v1/users/:id với body rỗng hoặc name/email/avatar_url/role/tenant_id, bất kể role và trạng thái user
+- **WHEN** gửi PATCH /api/v1/users/:id với body rỗng hoặc name/email/avatar_url/role/role_id/tenant_id, bất kể role và trạng thái user
 - **THEN** trả 404 và không thay đổi dữ liệu hay dọn cache identity
 
 #### Scenario: Xem user hiện hữu
@@ -115,10 +151,10 @@ Hệ thống MUST NOT cung cấp endpoint PATCH /api/v1/users/:id. Route MUST kh
 - **THEN** toàn bộ trường bị khóa và không có nút lưu; không gửi PATCH sửa thông tin, chỉ giữ thao tác riêng phù hợp trạng thái
 
 ### Requirement: Không chuyển tenant cho mọi role
-Sau khi tạo user, SUPERADMIN MUST NOT chuyển user sang tenant khác với bất kỳ role nào, gồm ADMIN, EDITOR và role null. Quy tắc MUST không phụ thuộc lịch sử role; user từng là ADMIN rồi được hạ xuống EDITOR MUST vẫn giữ tenant ban đầu. Mọi thao tác cập nhật, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn hoặc hàng loạt MUST giữ nguyên tenant_id.
+Sau khi tạo user, SUPERADMIN MUST NOT chuyển user sang tenant khác với bất kỳ role nào, gồm ADMIN, EDITOR, role tùy chỉnh và role null. Quy tắc MUST không phụ thuộc lịch sử role; user từng là ADMIN rồi được hạ xuống EDITOR MUST vẫn giữ tenant ban đầu. Mọi thao tác cập nhật, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn hoặc hàng loạt MUST giữ nguyên tenant_id.
 
 #### Scenario: Gửi tenant khác cho các role trong phạm vi
-- **WHEN** SUPERADMIN gửi PATCH /api/v1/users/:id chứa tenant_id khác hiện tại cho user ACTIVE hoặc INACTIVE có role ADMIN, EDITOR hoặc null
+- **WHEN** SUPERADMIN gửi PATCH /api/v1/users/:id chứa tenant_id khác hiện tại cho user ACTIVE hoặc INACTIVE có role ADMIN, EDITOR, role tùy chỉnh hoặc null
 - **THEN** API trả 404 vì endpoint đã xóa và không cập nhật tenant_id hay bất kỳ trường nào khác, kể cả name hợp lệ gửi cùng body
 
 #### Scenario: User đã được hạ từ ADMIN xuống EDITOR
@@ -126,7 +162,7 @@ Sau khi tạo user, SUPERADMIN MUST NOT chuyển user sang tenant khác với b�
 - **THEN** API trả 404 và giữ nguyên tenant ban đầu; việc hạ role trước đó không tạo ngoại lệ
 
 #### Scenario: Gửi tenant hiện tại hoặc đổi role cùng request
-- **WHEN** PATCH chứa tenant_id hiện tại hoặc chứa cả tenant_id và role
+- **WHEN** PATCH chứa tenant_id hiện tại hoặc chứa cả tenant_id và role/role_id
 - **THEN** API trả 404 vì endpoint đã xóa; không cập nhật một phần
 
 ### Requirement: Đổi trạng thái và xóa mềm

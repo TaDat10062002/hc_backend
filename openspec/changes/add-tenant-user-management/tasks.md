@@ -23,29 +23,29 @@ Theo yêu cầu người dùng: không chạy test database, không dùng Docker
 
 ## 4. Tạo, xem chi tiết và mật khẩu
 
-- [ ] 4.8 Xác minh không chuyển tenant với mọi role ADMIN/EDITOR/null ở ACTIVE/INACTIVE, kể cả user từng là ADMIN rồi hạ xuống EDITOR; PATCH chứa tenant_id khác hoặc giống hiện tại, kèm role/name hợp lệ đều trả 404 và không cập nhật một phần vì endpoint đã xóa. Kiểm tra các thao tác status/password/delete/restore đơn và hàng loạt giữ tenant_id; không bổ sung cờ lịch sử ADMIN hay API chuyển tenant.
+- [x] 4.8 Xác minh không chuyển tenant với mọi role ADMIN/EDITOR/tùy chỉnh/null ở ACTIVE/INACTIVE, kể cả user từng là ADMIN rồi hạ xuống EDITOR; PATCH chứa tenant_id khác hoặc giống hiện tại, kèm role/role_id/name hợp lệ đều trả 404 và không cập nhật một phần vì endpoint đã xóa. Kiểm tra các thao tác status/password/delete/restore đơn và hàng loạt giữ tenant_id; không bổ sung cờ lịch sử ADMIN hay API chuyển tenant.
 
 - [x] 4.1 Xây dựng transaction khóa đăng ký/tenant/user theo thứ tự ổn định, đọc lại tenant/role và retry hữu hạn khi tập khóa đã cũ; unit test thứ tự khóa, đọc lại điều kiện và retry; ghi rõ chưa kiểm chứng đồng thời trên PostgreSQL.
-- [x] 4.2 Thêm POST /users với chuẩn hóa tên/email, hash mật khẩu, role ADMIN/EDITOR, ACTIVE mặc định; test tenant ACTIVE/đăng ký ACTIVE, thiếu gói, PENDING, max_users, email trùng kể cả DELETED và ADMIN ACTIVE trùng.
+- [x] 4.2 Cập nhật POST /users để DTO/service/repository nhận role_id UUID bắt buộc thay role ADMIN/EDITOR cố định; tra role bằng id trong transaction, cho phép role cùng tenant hoặc role hệ thống không phải SUPERADMIN, lưu đúng users.role_id và không tự gán role mặc định. Giữ chuẩn hóa tên/email, hash mật khẩu, response và ACTIVE mặc định; test role tùy chỉnh, role hệ thống, role thiếu/khác tenant trả 404, SUPERADMIN trả 400, tenant ACTIVE/đăng ký ACTIVE, thiếu gói, PENDING, max_users, email trùng kể cả DELETED và ADMIN ACTIVE trùng. Đánh dấu lại chưa hoàn tất vì hợp đồng tạo user đã đổi sang role_id.
 - [x] 4.3 Xóa endpoint PATCH /users/:id khỏi controller và Swagger; test request trả 404 và không gọi repository ghi dữ liệu. Form chi tiết khóa tất cả trường, bỏ nút lưu; form tạo vẫn hoạt động.
 - [x] 4.4 Gỡ lời gọi service PATCH sửa thông tin khỏi frontend và chặn submit khi xem user; giữ endpoint trạng thái/mật khẩu/xóa/khôi phục riêng.
 - [x] 4.5 Thêm PATCH /users/:id/password dùng argon2 và updated_at; test không cần mật khẩu cũ, chỉ ACTIVE/INACTIVE, validation 10–128, mật khẩu cũ thất bại ở lần đăng nhập mới và không lộ mật khẩu/hash trong response/log.
 - [x] 4.6 Dọn cache identity sau commit cho thay đổi identity; test /me tải lại thông tin, lỗi Redis sau commit không bị mô tả là rollback; tài liệu nêu giới hạn TTL và không thu hồi toàn bộ session khi reset mật khẩu.
-- [ ] 4.7 Cập nhật Swagger và tài liệu create/detail/password cùng ví dụ 400/404/409; kiểm tra test hợp đồng cho từng route và rollback không cập nhật một phần.
+- [x] 4.7 Cập nhật Swagger và tài liệu create/detail/password cùng ví dụ 400/404/409; body create dùng role_id UUID lấy từ database, bỏ enum role ADMIN/EDITOR và ví dụ body cũ, ghi rõ phạm vi role và response giữ nguyên. Kiểm tra test hợp đồng cho từng route và rollback không cập nhật một phần.
 
 ## 5. Trạng thái, xóa mềm và khôi phục
 
 - [x] 5.1 Thêm PATCH /users/:id/status, DELETE /users/:id; test ACTIVE/INACTIVE, DELETED chỉ qua xóa mềm, giữ dữ liệu liên kết và cập nhật updated_at, chặn kích hoạt ADMIN khi có ADMIN ACTIVE khác.
 - [x] 5.2 Thêm POST /users/:id/restore về ACTIVE; test tenant/đăng ký ACTIVE, thiếu/PENDING, hết suất, ADMIN ACTIVE trùng, user chưa xóa và user không tồn tại; xác nhận mọi lỗi giữ DELETED.
-- [ ] 5.3 Kiểm thử đồng thời tạo/kích hoạt/khôi phục ADMIN và create/restore giành suất; dùng mock để xác nhận thứ tự kiểm tra, transaction và lỗi 409; ghi rõ chưa kiểm chứng bất biến đồng thời trên PostgreSQL.
+- [x] 5.3 Kiểm thử đồng thời tạo/kích hoạt/khôi phục ADMIN và create/restore giành suất; POST create chọn ADMIN qua role_id vẫn áp dụng kiểm tra tenant/gói, hạn mức và ADMIN ACTIVE như trước. Kiểm thử hồi quy luồng kích hoạt đăng ký không nhận thêm role_id, vẫn tự tra role hệ thống ADMIN, giữ tài khoản/mật khẩu, snapshot quyền, response và rollback hiện tại. Dùng mock để xác nhận thứ tự kiểm tra, transaction và lỗi 409; ghi rõ chưa kiểm chứng bất biến đồng thời trên PostgreSQL.
 - [x] 5.4 Kiểm thử tương tác với đổi gói hiện có và kích hoạt đăng ký, giữ khóa đăng ký chung và ánh xạ lỗi ADMIN unique; xác nhận hạ gói thủ công không đổi điều kiện và không tự sửa nghiệp vụ auto-downgrade-expired-pro.
 - [x] 5.5 Cập nhật Swagger/tài liệu status/delete/restore, quy tắc count ACTIVE+INACTIVE và bảng lỗi; đối chiếu test cho các trạng thái biên và khôi phục ADMIN cũ.
 
 ## 6. Kiểm tra tích hợp trước bàn giao
 
 - [x] 6.1 Chạy các test backend liên quan users/tenants/auth/registrations/response, backend build/lint theo script package.json; ghi rõ kết quả và giới hạn môi trường nếu chưa có PostgreSQL/Redis kiểm thử.
-- [ ] 6.2 Chạy luồng tích hợp API SUPERADMIN tạo user, xem chi tiết, đặt mật khẩu, xóa/khôi phục; xác nhận tenant thiếu gói bị chặn, hạn mức dùng ACTIVE+INACTIVE và ADMIN ACTIVE duy nhất xuyên các API.
-- [ ] 6.3 Rà soát tài liệu và specs với hợp đồng cuối, kiểm tra OpenSpec validate --strict; xác nhận không có mật khẩu/hash trong response, tài liệu ví dụ hoặc log kiểm thử.
+- [x] 6.2 Chạy luồng tích hợp API SUPERADMIN tạo user, xem chi tiết, đặt mật khẩu, xóa/khôi phục; xác nhận tenant thiếu gói bị chặn, hạn mức dùng ACTIVE+INACTIVE và ADMIN ACTIVE duy nhất xuyên các API.
+Theo yêu cầu người dùng, bỏ task 6.3; không xử lý chênh lệch đặc tả lọc ngày trong lần triển khai role_id này.
 
 ## 7. Bổ sung API xóa mềm hàng loạt
 
@@ -54,9 +54,11 @@ Theo yêu cầu người dùng: không chạy test database, không dùng Docker
 - [x] 7.3 Trả 200 với envelope data { deletedCount: N }; dọn cache identity từng user sau commit, tiếp tục khi một lần dọn cache lỗi và giữ chính sách TTL 60 giây. Kiểm thử response, không dọn cache trước commit, không báo rollback khi Redis lỗi và không lộ mật khẩu/hash.
 - [x] 7.4 Cập nhật Swagger và backend/docs/tenant-user-management.md với body, giới hạn 100, tính nguyên tử, response và lỗi 400/404/409; chạy unit/HTTP contract liên quan, build/lint theo script dự án và OpenSpec validate --strict. Không chạy test database hoặc Docker; ghi rõ giới hạn kiểm chứng đồng thời trên PostgreSQL.
 
-## 8. Đồng bộ body tạo user theo form
+## 8. Đồng bộ hợp đồng body tạo user bằng role_id
 
-- [ ] 8.1 Đối chiếu DTO POST /users chỉ nhận đủ name, email, password, tenant_id, role ADMIN/EDITOR; trim name, trim/hạ chữ email, giữ mật khẩu 10–128 ký tự. Unit/HTTP contract test thiếu từng trường và confirmPassword/trường lạ trả 400; Swagger và tài liệu ghi rõ confirmPassword chỉ dùng tại giao diện.
+Chỉ thay role trong body hiện tại thành role_id; giữ name, email, password, tenant_id và toàn bộ xử lý của luồng tạo ADMIN. Frontend dùng API cursor role theo tenant_id hiện có; backend không suy ra tenant từ role_id và không đổi API cursor role.
+
+- [x] 8.1 Đối chiếu DTO POST /users chỉ nhận đủ name, email, password, tenant_id, role_id UUID; trim name, trim/hạ chữ email, chuẩn hóa UUID chữ thường và giữ mật khẩu 10–128 ký tự. Unit/HTTP contract test thiếu từng trường, role_id null/sai UUID, field role cũ kể cả gửi kèm role_id hợp lệ, confirmPassword và trường lạ đều trả 400; kiểm tra response role giữ hợp đồng hiện tại. Swagger và tài liệu ghi rõ confirmPassword chỉ dùng tại giao diện; việc đổi payload frontend được lập trong frontend/openspec riêng.
 
 ## 9. Khôi phục user hàng loạt về ACTIVE
 
