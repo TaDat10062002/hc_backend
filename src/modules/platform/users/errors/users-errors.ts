@@ -1,0 +1,36 @@
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+
+export const UserErrorCode = {
+  ROLE_NOT_FOUND: 'USER_ROLE_NOT_FOUND',
+  SUPERADMIN_NOT_ALLOWED: 'USER_SUPERADMIN_NOT_ALLOWED',
+  TENANT_CHANGE_NOT_ALLOWED: 'USER_TENANT_CHANGE_NOT_ALLOWED',
+  NOT_FOUND: 'USER_NOT_FOUND',
+  STATUS_NOT_ALLOWED: 'USER_STATUS_NOT_ALLOWED',
+  TENANT_NOT_FOUND: 'USER_TENANT_NOT_FOUND',
+  TENANT_NOT_ACTIVE: 'USER_TENANT_NOT_ACTIVE',
+  TENANT_PACKAGE_MISSING: 'USER_TENANT_PACKAGE_MISSING',
+  LIMIT_REACHED: 'USER_LIMIT_REACHED',
+  REQUESTED_ROLE_MISSING: 'USER_REQUESTED_ROLE_MISSING',
+  ACTIVE_ADMIN_ALREADY_EXISTS: 'USER_ACTIVE_ADMIN_ALREADY_EXISTS',
+  CONCURRENT_MODIFICATION: 'USER_CONCURRENT_MODIFICATION',
+  INVALID_PAGINATION: 'USER_INVALID_PAGINATION',
+  EMPTY_UPDATE: 'USER_EMPTY_UPDATE',
+  EMAIL_ALREADY_EXISTS: 'USER_EMAIL_ALREADY_EXISTS',
+  INVALID_DATE: 'USER_INVALID_DATE',
+  INVALID_DATE_RANGE: 'USER_INVALID_DATE_RANGE',
+} as const;
+
+export function userError(
+  code: (typeof UserErrorCode)[keyof typeof UserErrorCode],
+  message: string,
+  status: 400 | 404 | 409,
+) {
+  const response = { code, message };
+  if (status === 400) return new BadRequestException(response);
+  if (status === 404) return new NotFoundException(response);
+  return new ConflictException(response);
+}
