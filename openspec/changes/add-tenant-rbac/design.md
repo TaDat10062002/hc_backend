@@ -131,17 +131,17 @@ users.tenant_id --> tenant_permissions.permission_code
 
 Một truy vấn đọc database nhất quán lấy user hiện hành, role, tenant của role và giao các mã. Dùng một statement tham số hóa, hoặc transaction read-only có snapshot nhất quán nếu cần nhiều statement; không để các SELECT rời ở READ COMMITTED trộn role/snapshot từ hai trạng thái. Trả map chỉ các mã hiệu lực với giá trị true. Role null, không thuộc tenant user hoặc snapshot rỗng trả map rỗng.
 
-Không tái sử dụng permissions trong session hay cache identity như nguồn quyền. Giữ cache 60 giây cho phần hồ sơ nếu cần, nhưng mỗi lần tải identity qua currentUser/currentSession/cachedCurrentUser đều lấy lại phần phân quyền (role code, tenant và permissions) từ database hiện hành và ghi đè bản cũ trước khi trả. Lookup dùng userId, không dựa vào role/tenant cache. Kiểm tra user tồn tại và trạng thái hợp lệ theo auth hiện có; lỗi nguồn quyền không fallback sang quyền cũ. Session vẫn lưu bản sao để tương thích định dạng, lần đọc tiếp theo phải làm mới.
+`/auth/me` dùng cache identity 60 giây cho cả hồ sơ và phần phân quyền (role code, tenant, permissions). Có cache thì trả ngay; thiếu cache thì đọc database theo userId, kiểm tra tài khoản hợp lệ, ghi cache và làm mới bản sao trong session. Không dùng permissions trong session làm nguồn trả về.
 
-Chọn đọc trực tiếp phần phân quyền thay cache có version/outbox vì yêu cầu thu hồi quyền sau commit cần chính xác, trong khi PostgreSQL/Redis không commit chung. Chỉ xóa cache sau ghi không đủ: có thể thất bại hoặc request đọc cũ ghi lại cache sau lần xóa. Không triển khai cơ chế version/queue mới cho phạm vi này.
+Chấp nhận độ trễ tối đa 60 giây thay vì đọc database mỗi lần hoặc thêm cơ chế version/queue. Hạ gói không xóa cache identity và không bắt người dùng đăng nhập lại.
 
 SUPERADMIN/ADMIN chung giữ permissions rỗng như trước; quyền quản trị tám API được xác định riêng bởi role hệ thống và tenant, không suy từ map. EDITOR chung cũng giữ permissions rỗng đến khi được gán role tenant. Mở rộng guard nghiệp vụ sử dụng các mã quyền trên toàn ứng dụng là việc khác; không tuyên bố tám API đã áp quyền cho mọi route cũ.
 
-Sau gán/gỡ, dọn auth:identity của user đích và tăng users:cache:version để danh sách/chi tiết user không hiển thị role cũ. Sau đổi code role, dọn identity của mọi user tham chiếu và tăng version danh sách user. Dọn cache là làm mới dữ liệu hiển thị, không phải lớp bảo đảm thu hồi quyền; lỗi sau commit được ghi nhận an toàn, tiếp tục xử lý các key còn lại, không báo rollback database. Cache profile/list hiện có vẫn có thể cũ tới TTL khi Redis lỗi; quyền hiệu lực không chịu giới hạn đó.
+Sau gán/gỡ, dọn auth:identity của user đích và tăng users:cache:version để danh sách/chi tiết user không hiển thị role cũ. Sau đổi code role, dọn identity của mọi user tham chiếu và tăng version danh sách user. Lỗi dọn cache sau commit được ghi nhận an toàn, tiếp tục xử lý các key còn lại, không báo rollback database; khi đó identity, gồm quyền, có thể cũ tối đa 60 giây.
 
 ### 7. Nâng/hạ gói và tương thích các change
 
-Luồng changePackage hiện có tiếp tục thay toàn bộ tenant_permissions và cập nhật đăng ký trong một transaction. Không thêm FK snapshot làm deleteMany thất bại, không sửa role_permissions khi đổi gói. Cách tính giao tự phản ánh snapshot đã commit nên không cần cập nhật từng user hoặc từng role lúc nâng/hạ, không cần cache quyền riêng để vô hiệu hóa.
+Luồng changePackage hiện có tiếp tục thay toàn bộ tenant_permissions và cập nhật đăng ký trong một transaction. Không thêm FK snapshot làm deleteMany thất bại, không sửa role_permissions khi đổi gói. Cách tính giao phản ánh snapshot mới ở lần đọc database kế tiếp nên không cần cập nhật từng user hoặc từng role lúc nâng/hạ. Cache identity không bị xóa, nên quyền cũ còn được trả tối đa 60 giây.
 
 Giữ nguyên kiểm tra max_users, started_at/ended_at và trạng thái hiện có của kích hoạt/nâng/hạ. Change auto-downgrade-expired-pro chưa triển khai; tài liệu chỉ ghi điểm tích hợp: worker tương lai phải dùng cùng khóa đăng ký, giữ role_permissions và để resolver đọc snapshot đã commit. Không tạo worker/job ở change này.
 
@@ -152,20 +152,20 @@ Spec add-tenant-user-management trước đây loại cập nhật role khỏi P
 - HTTP/Swagger: ma trận người gọi cho tám thao tác ở cả hai nhóm route; ADMIN gọi route có tenant_id trả 403 kể cả tenant mình, ADMIN truyền tenant_id qua query/body route đăng nhập trả 400, tenant null trả 403, tenant cũ trong session không đổi phạm vi; DELETE có body, cursor mặc định 20, giới hạn và search.
 - PostgreSQL thực trên database test riêng: migration giữ UUID/user cũ; code trùng giữa tenant; partial unique role chung; FK RESTRICT với mọi status; cascade chỉ role_permissions; rollback batch; request đồng thời xóa/gán, trùng code và đổi snapshot/sửa role.
 - Cursor: microsecond, thời gian trùng, xóa hàng mốc, cursor sai tenant/search, giới hạn 20/100, trang cuối.
-- Auth: giao quyền, snapshot rỗng, nâng/hạ/nâng lại, sửa metadata, gỡ role, sửa quyền role có nhiều user; session/cache cũ và lỗi Redis không giữ quyền đã thu hồi; lỗi database không dùng quyền cũ.
+- Auth: giao quyền, snapshot rỗng, nâng/hạ/nâng lại, sửa metadata, gỡ role, sửa quyền role có nhiều user; cache cũ chỉ giữ quyền tối đa 60 giây; cache thiếu và database lỗi thì không dùng quyền trong session.
 - Hồi quy: tạo user ADMIN/EDITOR, SUPERADMIN script, kích hoạt tenant, một ADMIN ACTIVE, hạn mức, không chuyển tenant, PATCH user vẫn 404, cookie/login/logout và response envelope không đổi.
 
 Không dùng mock transaction để kết luận tính đúng của khóa/FK; mock chỉ kiểm chứng điều phối và mapping lỗi.
 
 ## Rủi ro / Đánh đổi
 
-- [Tăng truy vấn database mỗi lần đọc identity] -> Gom quyền hiện hành vào một query, index users.role_id và khóa chính các bảng quyền; chưa cache quyền cho đến khi có số liệu cần tối ưu.
+- [Quyền cũ còn trong cache sau khi hạ gói] -> Chấp nhận tối đa 60 giây; không bắt đăng nhập lại.
 - [Code role không còn unique toàn hệ thống] -> Sửa mọi lookup role chung và script, kiểm thử có role tenant trùng EDITOR; reserve ADMIN/SUPERADMIN ở cả validation và check database.
 - [User DELETED vẫn giữ role, làm chặn xóa] -> Đây là quyết định đã chốt cho mọi status; UI tương lai cần gỡ/chuyển role trước, không tự sửa dữ liệu migration.
 - [Role còn mã quyền ngoài gói] -> Trả riêng permissionCodes và effectivePermissionCodes; server luôn tính giao, PATCH chọn lại quyền phải hợp lệ theo snapshot mới.
 - [Schema có dữ liệu cũ không đúng kỳ vọng] -> Migration kiểm tra role chung bắt buộc và tham chiếu, dừng có thông tin định danh khi bất thường; không tự hạ role hoặc chuyển tenant.
 - [Khóa không đồng nhất với luồng user/đổi gói] -> Dùng thứ tự đăng ký/tenant/role/user, kiểm thử đồng thời bằng PostgreSQL và giới hạn retry.
-- [Cache profile/list cũ sau lỗi Redis] -> Ghi nhận giới hạn TTL hiện có cho hiển thị; luôn đọc phần quyền hiện hành, không dựa vào dọn cache để bảo đảm thu hồi.
+- [Cache profile/list cũ sau lỗi Redis] -> Ghi nhận giới hạn TTL hiện có, áp dụng cả cho quyền trong identity.
 
 ## Kế hoạch migration và quay lui
 

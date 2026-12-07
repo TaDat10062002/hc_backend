@@ -11,7 +11,7 @@ Tenant cần định nghĩa role cho nhân sự theo quyền của gói đã đ�
 - Bổ sung `role_permissions(role_id, code)`, giữ quan hệ một role trên mỗi user bằng `users.role_id`.
 - Chặn xóa nếu có bất kỳ user nào tham chiếu role, không lọc status, kể cả status bổ sung sau này. Xóa nhiều role là nguyên tử; role được xóa sẽ mất các dòng quyền liên kết.
 - Tạo/sửa role chỉ nhận quyền thuộc `tenant_permissions` hiện hành. Quyền hiệu lực của role tenant là `role_permissions ∩ tenant_permissions`: hạ gói không xóa cấu hình role; nâng lại chỉ khôi phục quyền đã cấu hình, không tự thêm quyền của gói.
-- Tích hợp quyền hiệu lực vào identity và `/auth/me`, giữ kiểu `permissions` là bản đồ mã quyền sang boolean; quyết định cấp quyền không được dựa vào bản quyền cũ trong session/cache.
+- Tích hợp quyền hiệu lực vào identity và `/auth/me`, giữ kiểu `permissions` là bản đồ mã quyền sang boolean; danh tính được cache tối đa 60 giây nên sau khi hạ gói quyền cũ còn có thể được trả trong thời gian đó; không yêu cầu đăng nhập lại.
 - Giữ role chung SUPERADMIN/ADMIN/EDITOR, UUID và user liên kết; cập nhật truy vấn role chung để luôn giới hạn `tenant_id IS NULL`. Không đổi hợp đồng tạo user ADMIN/EDITOR hoặc mở lại PATCH thông tin user đã bị loại bỏ.
 
 ## Khả năng

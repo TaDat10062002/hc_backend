@@ -31,3 +31,13 @@
 - [x] 4.5 Triển khai API đổi mật khẩu cho chính tài khoản đang hoạt động theo session hợp lệ, xác minh mật khẩu hiện tại và băm mật khẩu mới; sau thành công hủy session hiện tại và xóa cookie, kiểm thử đăng nhập lại và từ chối dùng lại session cùng các trường hợp sai danh tính.
 - [x] 4.6 Bổ sung tài liệu cấu hình Gmail, frontend và bảo mật token, cập nhật cấu hình mẫu không chứa secret; chạy các kiểm tra liên quan và build.
 - [x] 4.7 Kiểm tra `/api/v1/auth/me` chỉ trả danh tính khớp user ID trong session, trả lỗi khi session hoặc danh tính không hợp lệ và giữ chính sách cache trạng thái 60 giây đã đặc tả; kiểm thử các trường hợp không khớp.
+
+## 5. Cập nhật theo hiện trạng module auth
+
+Các mục dưới đây thay thế mô tả cũ ở 1.1, 2.3 và 2.5 khi có khác biệt.
+
+- [x] 5.1 Lấy role từ bảng `roles` qua `users.role_id`; đọc danh tính trong transaction RepeatableRead.
+- [x] 5.2 `permissions` chỉ chứa quyền hiệu lực: `ADMIN` hệ thống nhận `tenant_permissions`; role tenant nhận `role_permissions` ∩ `tenant_permissions`.
+- [x] 5.3 Trả mã lỗi `code` cho lỗi nghiệp vụ auth và ghi tài liệu.
+- [x] 5.4 Cập nhật hồ sơ xóa cache danh tính và tăng phiên bản cache danh sách người dùng.
+- [ ] 5.5 Chạy kiểm thử module auth và tenant-rbac sau thay đổi phép giao quyền.

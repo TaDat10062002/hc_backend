@@ -7,15 +7,30 @@ Xác thực tài khoản nhân sự và quản lý session phía server của h�
 ## ADDED Requirements
 
 ### Requirement: Role và tenant của tài khoản
-Hệ thống MUST lưu role tài khoản dưới dạng được cấp rõ ràng với các giá trị `SUPERADMIN`, `ADMIN`, `EDITOR` hoặc null và lưu quan hệ tenant hiện có của tài khoản. Hệ thống MUST NOT suy ra role từ tenant ID bị thiếu hoặc null.
+Hệ thống MUST xác định role của tài khoản từ liên kết `users.role_id` tới bảng `roles` và trả `code` của role đó, hoặc null khi tài khoản chưa được gán role. Role hệ thống (`roles.tenant_id` null) gồm `SUPERADMIN`, `ADMIN` và `EDITOR`; role tùy chỉnh thuộc một tenant có mã riêng. Hệ thống MUST NOT suy ra role từ tenant ID bị thiếu hoặc null.
 
 #### Scenario: Tài khoản không có tenant hoặc role
-- **WHEN** tài khoản không có tenant ID và không được cấp role
-- **THEN** role của tài khoản vẫn là null và không tự trở thành `SUPERADMIN`
+- **WHEN** tài khoản không có tenant ID và không được gán role
+- **THEN** role của tài khoản là null và không tự trở thành `SUPERADMIN`
 
-#### Scenario: Tài khoản có role được cấp rõ ràng
-- **WHEN** tài khoản được cấp một trong các role `SUPERADMIN`, `ADMIN` hoặc `EDITOR`
-- **THEN** danh tính tài khoản phản ánh đúng role được lưu và tenant liên kết, nếu có
+#### Scenario: Tài khoản có role được gán
+- **WHEN** tài khoản được gán một role hệ thống hoặc role của tenant
+- **THEN** danh tính tài khoản phản ánh đúng mã role và tenant liên kết, nếu có
+
+### Requirement: Quyền hiệu lực trong danh tính
+`permissions` MUST là bản đồ từ mã quyền sang `true`, chỉ chứa các quyền hiệu lực. Snapshot quyền của tenant là `tenant_permissions`. User, role, quyền role và snapshot tenant MUST được đọc nhất quán trong cùng một transaction (RepeatableRead).
+
+#### Scenario: ADMIN hệ thống
+- **WHEN** tài khoản có role hệ thống `ADMIN`
+- **THEN** quyền hiệu lực là toàn bộ `tenant_permissions` của tenant của tài khoản, hoặc rỗng khi tài khoản không có tenant
+
+#### Scenario: Role tùy chỉnh cùng tenant
+- **WHEN** role thuộc đúng tenant của tài khoản có quyền A, B và snapshot tenant có B, C
+- **THEN** quyền hiệu lực là `role_permissions` ∩ `tenant_permissions`, tức `{ "B": true }`
+
+#### Scenario: Không được cấp quyền
+- **WHEN** tài khoản không có role, có role hệ thống `SUPERADMIN` hoặc `EDITOR`, hoặc có role thuộc tenant khác
+- **THEN** `permissions` là object rỗng
 
 ### Requirement: Đăng nhập nhân sự
 Hệ thống MUST xác thực nhân sự bằng email và mật khẩu, và chỉ tạo session mới cho tài khoản đang hoạt động với thông tin đăng nhập hợp lệ.
@@ -34,11 +49,11 @@ Session đã xác thực MUST được lưu trong Redis và hết hạn sau 7 ng
 #### Scenario: Lưu danh tính vào session Redis
 - **WHEN** tài khoản đăng nhập thành công
 - **THEN** session trong Redis chứa `userId`, `tenantId`, role và `permissions`; tenant hoặc role không có được lưu là null
-- **AND** `permissions` ánh xạ mỗi mã quyền trong danh mục sang `true` khi role được cấp quyền đó và `false` khi không được cấp
+- **AND** `permissions` chỉ chứa các quyền hiệu lực với giá trị `true`
 
 #### Scenario: Tài khoản không có role
-- **WHEN** tài khoản không được cấp role đăng nhập thành công
-- **THEN** role trong session là null và mọi quyền trong danh mục có giá trị `false` trong `permissions`
+- **WHEN** tài khoản không được gán role đăng nhập thành công
+- **THEN** role trong session là null và `permissions` là object rỗng
 
 #### Scenario: Hoạt động gia hạn session hiện có
 - **WHEN** một request đến ứng dụng với session hợp lệ và chưa hết hạn
@@ -53,7 +68,7 @@ Hệ thống MUST cung cấp danh tính hiện tại của nhân sự đã xác 
 
 #### Scenario: Lấy danh tính hiện tại
 - **WHEN** request với session hợp lệ yêu cầu danh tính hiện tại
-- **THEN** hệ thống trả về danh tính tài khoản, role được cấp rõ ràng và tenant liên kết
+- **THEN** hệ thống trả về `id`, `email`, `name`, `avatar_url`, `tenantId`, `role` và `permissions`
 
 #### Scenario: Danh tính không khớp session
 - **WHEN** request `/api/v1/auth/me` không có session hợp lệ, không xác định được tài khoản hoặc danh tính nhận được có user ID khác user ID trong session
@@ -65,11 +80,16 @@ Hệ thống MUST cung cấp danh tính hiện tại của nhân sự đã xác 
 
 #### Scenario: Đọc danh tính từ cache
 - **WHEN** request hợp lệ yêu cầu danh tính hiện tại và danh tính còn trong cache
-- **THEN** hệ thống trả về danh tính từ cache và cập nhật role, `tenantId` cùng `permissions` trong session Redis theo danh tính đó, không truy vấn PostgreSQL cho request `/me`
+- **THEN** hệ thống trả về danh tính từ cache, không truy vấn PostgreSQL và không cập nhật session
 
 #### Scenario: Đồng bộ thông tin session khi tài khoản thay đổi
-- **WHEN** role, tenant, trạng thái, danh mục quyền hoặc quyền được cấp cho role trong PostgreSQL thay đổi trong thời gian danh tính còn trong cache
-- **THEN** thông tin và trạng thái dùng bởi `/me` có thể chưa phản ánh thay đổi cho đến khi cache hết hạn; request `/me` tiếp theo đọc lại PostgreSQL và cập nhật session nếu tài khoản vẫn hoạt động
+- **WHEN** role, tenant, trạng thái hoặc quyền thay đổi trong thời gian danh tính còn trong cache mà thao tác thay đổi không xóa cache danh tính
+- **THEN** `/me` có thể chưa phản ánh thay đổi trong tối đa 60 giây; request đọc lại PostgreSQL sau đó cập nhật session nếu tài khoản vẫn hoạt động
+
+#### Scenario: Hạ gói khi đang đăng nhập
+- **WHEN** gói của tenant bị hạ trong lúc danh tính người dùng còn trong cache
+- **THEN** `/me` được trả quyền cũ cho đến khi cache hết hạn (tối đa 60 giây), sau đó trả quyền theo gói mới
+- **AND** session được giữ nguyên, người dùng không phải đăng nhập lại
 
 #### Scenario: Đăng xuất vô hiệu hóa session
 - **WHEN** nhân sự đã xác thực đăng xuất
@@ -94,7 +114,7 @@ Hệ thống MUST cho tài khoản đang hoạt động với session hợp lệ
 
 #### Scenario: Cập nhật hồ sơ
 - **WHEN** nhân sự gửi tên hợp lệ hoặc URL avatar hợp lệ
-- **THEN** hệ thống lưu các trường được gửi và danh tính được lấy tiếp theo phản ánh dữ liệu mới
+- **THEN** hệ thống lưu các trường được gửi, xóa cache danh tính, làm mất hiệu lực cache danh sách người dùng và trả về `name`, `avatar_url` mới
 
 #### Scenario: Xóa avatar
 - **WHEN** nhân sự gửi `avatar_url` là null
@@ -115,6 +135,14 @@ Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email v�
 - **WHEN** người dùng gửi email hợp lệ để yêu cầu khôi phục
 - **THEN** hệ thống trả phản hồi chung cho cả email có và không có tài khoản đủ điều kiện
 - **AND** gửi liên kết đặt lại tới email của tài khoản đang hoạt động nếu có
+
+#### Scenario: Vượt giới hạn yêu cầu
+- **WHEN** một email gửi quá 3 yêu cầu trong 15 phút
+- **THEN** hệ thống trả cùng phản hồi chung và không gửi thêm liên kết
+
+#### Scenario: Gửi email thất bại
+- **WHEN** việc gửi liên kết bị lỗi
+- **THEN** hệ thống xóa token vừa tạo và vẫn trả phản hồi chung
 
 #### Scenario: Đặt lại bằng liên kết hợp lệ
 - **WHEN** người dùng gửi token hợp lệ chưa sử dụng cùng mật khẩu mới hợp lệ
@@ -140,3 +168,10 @@ Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ �
 #### Scenario: Danh tính không khớp khi đổi mật khẩu
 - **WHEN** tài khoản được yêu cầu đổi mật khẩu không khớp tài khoản trong session hoặc tài khoản trong session không còn hoạt động
 - **THEN** hệ thống trả lỗi và không thay đổi mật khẩu
+
+### Requirement: Mã lỗi xác thực
+Lỗi nghiệp vụ auth MUST trả HTTP 401 kèm trường `code` để frontend ánh xạ: `AUTH_INVALID_CREDENTIALS`, `AUTH_INVALID_CURRENT_PASSWORD`, `AUTH_INVALID_SESSION`, `AUTH_SESSION_UNAVAILABLE` hoặc `AUTH_INVALID_RESET_LINK`.
+
+#### Scenario: Sai mật khẩu hiện tại
+- **WHEN** người dùng đổi mật khẩu với mật khẩu hiện tại không đúng
+- **THEN** hệ thống trả 401 với `code` là `AUTH_INVALID_CURRENT_PASSWORD`

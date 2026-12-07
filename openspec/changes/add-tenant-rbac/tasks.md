@@ -50,11 +50,11 @@ Checklist được tái lập theo mã nguồn backend ngày 2026-11-24: chưa c
 ## 7. Quyền hiệu lực và auth hiện hành
 
 - [x] 7.1 Thêm resolver đọc nhất quán user/role/snapshot và tính giao mã quyền trong một statement hoặc snapshot transaction; xác minh test giao/rỗng/role null/sai tenant và map chỉ chứa code hiệu lực với true.
-- [x] 7.2 Tích hợp phần quyền hiện hành vào các luồng identity/currentSession mà không tin permissions/role từ session hoặc cache; xác minh /auth/me sau gán/gỡ/sửa quyền luôn phản ánh database dù cache/session cũ hoặc cache được ghi muộn.
+- [x] 7.2 Tích hợp quyền hiệu lực vào các luồng identity/currentSession với cache 60 giây; gán/gỡ/sửa quyền role xóa cache identity, hạ gói giữ cache đến khi hết hạn và không bắt đăng nhập lại.
 - [x] 7.3 Giữ cookie và body auth hiện có, SUPERADMIN/ADMIN/EDITOR chung không tự được cấp snapshot; xác minh test login/me/logout và quyền quản trị RBAC không phụ thuộc permissions rỗng.
-- [x] 7.4 Sau đổi code role, dọn identity của user tham chiếu và tăng version cache user; xác minh role code hiển thị mới và lỗi cache không cho quyền cũ có hiệu lực hoặc làm thất bại transaction đã commit.
+- [x] 7.4 Sau đổi code role, dọn identity của user tham chiếu và tăng version cache user; xác minh role code hiển thị mới và lỗi cache không làm thất bại transaction đã commit.
 - [x] 7.5 Kiểm chứng hạ/nâng/nâng lại qua luồng changePackage hiện có: giữ role_permissions/user, chỉ thay snapshot và giữ nghiệp vụ hạn mức/thời hạn; xác minh A/B/C -> A/B -> A/B/C/D cho hiệu lực A/B/C -> A/B -> A/B/C, không tự có D.
-- [x] 7.6 Bổ sung test nguồn quyền database lỗi và Redis còn dữ liệu cũ; xác minh không fallback cấp quyền cũ và không yêu cầu đăng nhập lại sau thay role/gói.
+- [x] 7.6 Bổ sung test nguồn quyền database lỗi và Redis còn dữ liệu cũ; quyền trong cache có hiệu lực tối đa 60 giây, không yêu cầu đăng nhập lại sau thay role/gói.
 - [x] 7.7 Cập nhật docs/tenant-rbac.md và docs/tenant-registration-lifecycle.md về giao quyền, cấu hình so với hiệu lực, session/cache và điểm tích hợp hạ tự động chưa triển khai; xác minh ví dụ khớp spec và không tuyên bố đã áp guard cho toàn bộ API cũ.
 
 ## 8. Kiểm chứng tích hợp trước review

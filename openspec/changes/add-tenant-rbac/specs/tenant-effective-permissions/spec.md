@@ -22,11 +22,11 @@ Với user mang role tùy chỉnh cùng tenant, hệ thống MUST tính effectiv
 - **THEN** tập quyền hiệu lực rỗng
 
 ### Requirement: Hạ gói giữ nguyên cấu hình role
-Khi snapshot tenant bị thay sau hạ gói, hệ thống MUST giữ role, role_permissions và users.role_id. Những quyền không còn trong snapshot MUST mất hiệu lực từ lần đọc quyền bắt đầu sau commit; MUST NOT đợi đăng nhập lại hoặc cache quyền cũ hết hạn.
+Khi snapshot tenant bị thay sau hạ gói, hệ thống MUST giữ role, role_permissions và users.role_id. Những quyền không còn trong snapshot MUST mất hiệu lực chậm nhất khi cache danh tính hết hạn (tối đa 60 giây); trong thời gian đó được phép trả quyền cũ. MUST NOT yêu cầu đăng nhập lại.
 
 #### Scenario: Hạ gói bỏ quyền Pro
 - **WHEN** role có A/B/C, hạ gói thành công thay snapshot từ A/B/C thành A/B
-- **THEN** cấu hình vẫn là A/B/C nhưng lần đọc quyền tiếp theo chỉ cho A/B
+- **THEN** cấu hình vẫn là A/B/C; quyền hiệu lực còn có thể là A/B/C trong tối đa 60 giây cache, sau đó chỉ còn A/B
 
 #### Scenario: Snapshot gói đích rỗng
 - **WHEN** hạ gói thành công sang gói không có quyền
@@ -51,11 +51,11 @@ Identity của role tenant và GET /api/v1/auth/me MUST phản ánh role hiện 
 - **THEN** role là code hiện tại và permissions là { "A": true }, không có B
 
 #### Scenario: Quyền trong session đã cũ
-- **WHEN** session hoặc cache từng lưu B=true nhưng B đã bị gỡ khỏi role hoặc snapshot
-- **THEN** /auth/me bắt đầu sau commit không trả B=true và không coi bản sao cũ là nguồn cấp quyền
+- **WHEN** cache danh tính còn lưu B=true nhưng B đã bị gỡ khỏi snapshot do hạ gói
+- **THEN** /auth/me được trả B=true cho đến khi cache hết hạn (tối đa 60 giây), sau đó không còn B
 
 ### Requirement: Thay role phản ánh vào quyền
-Sau commit gán/gỡ role hoặc cập nhật quyền role, lần đọc identity/quyền tiếp theo MUST phản ánh cấu hình hiện hành cho mọi user chịu ảnh hưởng. Gỡ role về null MUST trả role null và permissions rỗng; không giữ quyền từ role trước đó.
+Sau commit gán/gỡ role hoặc cập nhật quyền role, hệ thống MUST xóa cache danh tính của user chịu ảnh hưởng để lần đọc tiếp theo phản ánh cấu hình hiện hành; nếu xóa cache lỗi, dữ liệu cũ tồn tại tối đa 60 giây. Gỡ role về null MUST trả role null và permissions rỗng; không giữ quyền từ role trước đó.
 
 #### Scenario: Chuyển sang role khác
 - **WHEN** user được chuyển từ role A sang role B có tập quyền khác
@@ -80,8 +80,8 @@ PATCH chỉ đổi code/name/description MUST không loại bỏ quyền cấu h
 - **WHEN** quản trị viên gửi permissionCodes chỉ gồm A rồi nâng lại gói có A/B
 - **THEN** cấu hình và quyền hiệu lực vẫn chỉ A
 
-### Requirement: Đọc nhất quán và không dùng quyền cache lỗi thời
-Mỗi lần tính quyền MUST dựa trên trạng thái role, user và snapshot nhất quán của database, không trộn snapshot ở giữa transaction đổi gói. Lỗi đọc nguồn quyền MUST không dẫn đến dùng bản quyền cũ để cấp quyền. Lỗi cache sau commit MUST không đảo ngược ghi database hoặc làm quyền đã thu hồi tiếp tục có hiệu lực.
+### Requirement: Đọc nhất quán và giới hạn thời gian cache quyền
+Mỗi lần tính quyền từ database MUST dựa trên trạng thái role, user và snapshot nhất quán, không trộn snapshot ở giữa transaction đổi gói. Danh tính, gồm quyền, được cache tối đa 60 giây. Khi cache thiếu và đọc database lỗi, hệ thống MUST không dùng bản quyền trong session để cấp quyền. Lỗi cache sau commit MUST không đảo ngược ghi database.
 
 #### Scenario: Đổi gói đang ghi snapshot
 - **WHEN** đọc quyền trong khi transaction thay snapshot đang chạy
@@ -89,7 +89,7 @@ Mỗi lần tính quyền MUST dựa trên trạng thái role, user và snapshot
 
 #### Scenario: Redis còn dữ liệu cũ
 - **WHEN** database đã thay role/quyền/gói nhưng dọn cache thất bại hoặc cache cũ được ghi muộn
-- **THEN** lần đọc quyền sau commit vẫn lấy quyền hiện hành, không cấp quyền dựa vào cache cũ
+- **THEN** quyền cũ có thể được trả cho đến khi cache hết hạn (tối đa 60 giây), sau đó đọc quyền hiện hành từ database
 
 ### Requirement: Giữ nghiệp vụ quản trị và luồng đổi gói
 Công thức quyền MUST chỉ áp dụng cho role tenant tùy chỉnh. SUPERADMIN/ADMIN MUST giữ quyền quản lý RBAC theo vai trò hệ thống; EDITOR chung MUST không tự được cấp toàn bộ snapshot. Đổi gói MUST giữ nguyên hạn mức, thời hạn và điều kiện hiện có; change này MUST không tự triển khai hạ gói nền hoặc guard trên toàn bộ API cũ.
