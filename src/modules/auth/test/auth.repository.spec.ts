@@ -32,7 +32,7 @@ describe('AuthRepository identity', () => {
     await expect(repository.findIdentityById('missing')).resolves.toBeNull();
   });
 
-  it('intersects configured codes and snapshot only for the same tenant', async () => {
+  it('loads ADMIN permissions from tenant_permissions and other roles from role_permissions ∩ tenant_permissions', async () => {
     const user = {
       id: 'user-1',
       tenant_id: 'tenant-1',
@@ -51,6 +51,14 @@ describe('AuthRepository identity', () => {
     findUnique.mockResolvedValue(user);
     expect((await repository.findIdentityById('user-1'))?.permissions).toEqual({
       B: true,
+    });
+    findUnique.mockResolvedValue({
+      ...user,
+      roles: { ...user.roles, code: 'ADMIN', tenant_id: null },
+    });
+    expect((await repository.findIdentityById('user-1'))?.permissions).toEqual({
+      B: true,
+      C: true,
     });
     findUnique.mockResolvedValue({
       ...user,

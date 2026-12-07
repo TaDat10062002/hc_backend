@@ -9,7 +9,7 @@ import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import type { BulkRoleDto } from './dto/bulk-role.dto.js';
 import type { CreateRoleDto } from './dto/create-role.dto.js';
 import type { ListRolesCursorDto } from './dto/list-roles-cursor.dto.js';
-import type { ListRolesDto } from './dto/list-roles.dto.js';
+import type { ListQueryRolesDto } from './dto/list-roles-query.dto.js';
 import type { UpdateRoleDto } from './dto/update-role.dto.js';
 import {
   TenantRbacRepository,
@@ -61,9 +61,9 @@ export class TenantRbacService {
     return this.snapshot(ctx.resolvedTenantId);
   }
 
-  async list(ctx: RbacContext, dto: ListRolesDto) {
-    const page = Number(dto.page ?? 1);
-    const limit = Number(dto.limit ?? 20);
+  async list(ctx: RbacContext, query: ListQueryRolesDto) {
+    const page = Number(query.page ?? 1);
+    const limit = Number(query.limit ?? 20);
     if (
       !Number.isSafeInteger(page) ||
       !Number.isSafeInteger(limit) ||
@@ -77,7 +77,7 @@ export class TenantRbacService {
         'Invalid page or limit.',
         400,
       );
-    const search = dto.search ?? '';
+    const search = query.search ?? '';
     const [rows, total] = await this.repository.listRolesPage(
       ctx.resolvedTenantId,
       search,
@@ -128,13 +128,13 @@ export class TenantRbacService {
     };
   }
 
-  findOne(ctx: RbacContext, id: string) {
+  async findOne(ctx: RbacContext, id: string) {
     return this.repository.repeatableReadTransaction((tx) =>
       this.detail(tx, ctx.resolvedTenantId, id),
     );
   }
 
-  create(ctx: RbacContext, dto: CreateRoleDto) {
+  async create(ctx: RbacContext, dto: CreateRoleDto) {
     return this.write(ctx, [], [], async (tx) => {
       await this.validatePermissions(
         tx,
@@ -223,6 +223,7 @@ export class TenantRbacService {
       dto.user_ids,
       async (tx) => {
         const users = await this.repository.findUsersWithRole(tx, dto.user_ids);
+
         if (
           users.length !== dto.user_ids.length ||
           users.some(
@@ -240,16 +241,17 @@ export class TenantRbacService {
           unassign &&
           users.some((u) => u.role_id !== null && u.role_id !== dto.role_id)
         )
-          throw tenantRbacError(
-            TenantRbacErrorCode.USER_HAS_DIFFERENT_ROLE,
-            'User has a different role.',
-            409,
-          );
+        throw tenantRbacError(
+          TenantRbacErrorCode.USER_HAS_DIFFERENT_ROLE,
+          'User has a different role.',
+          409,
+        );
         const affected = users
           .filter((u) =>
             unassign ? u.role_id === dto.role_id : u.role_id !== dto.role_id,
           )
           .map((u) => u.id);
+
         if (affected.length)
           await this.repository.setUsersRole(
             tx,
@@ -295,15 +297,31 @@ export class TenantRbacService {
     return user;
   }
 
-  private async snapshot(tenantId: string, db?: Tx) {
+  private async snapshot(
+    tenantId: string,
+    db?: Tx,
+  ): Promise<{
+    items: {
+      code: string;
+      name: string;
+      description: string;
+      groupCode: string;
+      displayOrder: number;
+    }[];
+    totalPermissions: number;
+  }> {
     const rows = await this.repository.findTenantPermissions(tenantId, db);
-    return rows.map((r) => ({
-      code: r.permission_code,
-      name: r.name,
-      description: r.description,
-      groupCode: r.group_code,
-      displayOrder: r.display_order,
-    }));
+
+    return {
+      items: rows.map((r) => ({
+        code: r.permission_code,
+        name: r.name,
+        description: r.description,
+        groupCode: r.group_code,
+        displayOrder: r.display_order,
+      })),
+      totalPermissions: rows.length,
+    };
   }
 
   private async role(tx: Tx, tenantId: string, id: string) {
@@ -318,12 +336,15 @@ export class TenantRbacService {
   }
 
   private async detail(tx: Tx, tenantId: string, id: string) {
+    // mục đích trả về quyền tenant_permissions giao với quyền role_permissions
     const role = await this.role(tx, tenantId, id);
-    const configured = await this.repository.findRolePermissions(tx, id);
-    const allowed = new Set(
-      (await this.snapshot(tenantId, tx)).map((p) => p.code),
-    );
-    const permissionCodes = configured.map((p) => p.code);
+    const rolePermissions = await this.repository.findRolePermissions(tx, id);
+    const tenantPermissions = (await this.snapshot(tenantId, tx)).items;
+    //quyền tenant
+    const allowed = new Set(tenantPermissions.map((p) => p.code));
+
+    // quyền theo role hiện có
+    const permissionCodes = rolePermissions.map((p) => p.code);
     return {
       ...this.serialize(role),
       permissionCodes,
@@ -332,9 +353,8 @@ export class TenantRbacService {
   }
 
   private async validatePermissions(tx: Tx, tenantId: string, codes: string[]) {
-    const allowed = new Set(
-      (await this.snapshot(tenantId, tx)).map((p) => p.code),
-    );
+    const tenantPermissions = (await this.snapshot(tenantId, tx)).items;
+    const allowed = new Set(tenantPermissions.map((p) => p.code));
     if (codes.some((c) => !allowed.has(c)))
       throw tenantRbacError(
         TenantRbacErrorCode.PERMISSION_OUTSIDE_SNAPSHOT,

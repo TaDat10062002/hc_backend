@@ -33,9 +33,8 @@ import { isUUID } from 'class-validator';
 import { BulkRoleDto } from './dto/bulk-role.dto.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { DeleteRolesDto } from './dto/delete-roles.dto.js';
-import { EmptyRbacQueryDto } from './dto/empty-rbac-query.dto.js';
 import { ListRolesCursorDto } from './dto/list-roles-cursor.dto.js';
-import { ListRolesDto } from './dto/list-roles.dto.js';
+import { ListQueryRolesDto } from './dto/list-roles-query.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { TenantRbacService } from './tenant-rbac.service.js';
 
@@ -96,10 +95,7 @@ function createRbacRoutes(platform: boolean) {
       description:
         'Envelope data: array of code, name, description, groupCode, displayOrder.',
     })
-    async permissions(
-      @Req() request: Request,
-      @Query() _query: EmptyRbacQueryDto,
-    ) {
+    async permissions(@Req() request: Request) {
       return this.rbac.permissions(await this.context(request));
     }
 
@@ -122,7 +118,7 @@ function createRbacRoutes(platform: boolean) {
         },
       }),
     })
-    async list(@Req() request: Request, @Query() query: ListRolesDto) {
+    async list(@Req() request: Request, @Query() query: ListQueryRolesDto) {
       return this.rbac.list(await this.context(request), query);
     }
 
@@ -155,11 +151,7 @@ function createRbacRoutes(platform: boolean) {
       description:
         'Envelope data: role metadata, permissionCodes, effectivePermissionCodes.',
     })
-    async create(
-      @Req() request: Request,
-      @Body() dto: CreateRoleDto,
-      @Query() _query: EmptyRbacQueryDto,
-    ) {
+    async create(@Req() request: Request, @Body() dto: CreateRoleDto) {
       return this.rbac.create(await this.context(request), dto);
     }
 
@@ -175,11 +167,7 @@ function createRbacRoutes(platform: boolean) {
       description: 'Envelope data: deletedCount.',
       content: content({ deletedCount: 1 }),
     })
-    async deleteMany(
-      @Req() request: Request,
-      @Body() dto: DeleteRolesDto,
-      @Query() _query: EmptyRbacQueryDto,
-    ) {
+    async deleteMany(@Req() request: Request, @Body() dto: DeleteRolesDto) {
       return this.rbac.deleteMany(await this.context(request), dto.ids);
     }
 
@@ -195,11 +183,7 @@ function createRbacRoutes(platform: boolean) {
       description: 'Envelope data: assignedCount.',
       content: content({ assignedCount: 1 }),
     })
-    async assign(
-      @Req() request: Request,
-      @Body() dto: BulkRoleDto,
-      @Query() _query: EmptyRbacQueryDto,
-    ) {
+    async assign(@Req() request: Request, @Body() dto: BulkRoleDto) {
       return this.rbac.bulk(await this.context(request), dto, false);
     }
 
@@ -215,11 +199,7 @@ function createRbacRoutes(platform: boolean) {
       description: 'Envelope data: unassignedCount.',
       content: content({ unassignedCount: 1 }),
     })
-    async unassign(
-      @Req() request: Request,
-      @Body() dto: BulkRoleDto,
-      @Query() _query: EmptyRbacQueryDto,
-    ) {
+    async unassign(@Req() request: Request, @Body() dto: BulkRoleDto) {
       return this.rbac.bulk(await this.context(request), dto, true);
     }
 
@@ -235,7 +215,6 @@ function createRbacRoutes(platform: boolean) {
     async findOne(
       @Req() request: Request,
       @Param('id', ParseUUIDPipe) id: string,
-      @Query() _query: EmptyRbacQueryDto,
     ) {
       return this.rbac.findOne(await this.context(request), id);
     }
@@ -255,7 +234,6 @@ function createRbacRoutes(platform: boolean) {
       @Req() request: Request,
       @Param('id', ParseUUIDPipe) id: string,
       @Body() dto: UpdateRoleDto,
-      @Query() _query: EmptyRbacQueryDto,
     ) {
       return this.rbac.update(await this.context(request), id, dto);
     }

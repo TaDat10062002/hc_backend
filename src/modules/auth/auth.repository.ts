@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
-
 @Injectable()
 export class AuthRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -39,16 +38,25 @@ export class AuthRepository {
 
         if (!user) return null;
         const { roles, tenants, ...identity } = user;
-        const allowed = new Set(
-          tenants?.tenant_permissions.map((p) => p.permission_code) ?? [],
-        );
+        const tenantCodes =
+          tenants?.tenant_permissions.map((p) => p.permission_code) ?? [];
+        let codes: string[] = [];
+
+        if (roles?.code === 'ADMIN' && roles?.tenant_id === null) {
+          codes = tenantCodes;
+        }
+
+        if (roles?.tenant_id && roles.tenant_id === identity.tenant_id) {
+          const allowed = new Set(tenantCodes);
+          codes = roles.role_permissions
+            .map((p) => p.code)
+            .filter((code) => allowed.has(code));
+        }
+
         const permissions: Record<string, boolean> = Object.fromEntries(
-          roles?.tenant_id && roles.tenant_id === identity.tenant_id
-            ? roles.role_permissions
-                .filter((p) => allowed.has(p.code))
-                .map((p) => [p.code, true])
-            : [],
+          codes.map((code) => [code, true]),
         );
+
         return {
           ...identity,
           tenantId: identity.tenant_id,

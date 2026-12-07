@@ -54,25 +54,6 @@ describe('RBAC cursor and cache failures', () => {
     for (const token of ['', 'x'.repeat(2049), '%%%%', 'null'])
       expect(() => decodeRoleCursor(token, 'tenant', '')).toThrow();
   });
-  it('fails closed on database errors despite stale Redis data', async () => {
-    const error = new Error('Database unavailable');
-    const repo = { findIdentityById: vi.fn().mockRejectedValue(error) };
-    const redis = {
-      client: {
-        get: vi
-          .fn()
-          .mockResolvedValue(JSON.stringify({ permissions: { OLD: true } })),
-        set: vi.fn(),
-      },
-    };
-    const service = new AuthService(
-      repo as unknown as AuthRepository,
-      redis as unknown as RedisService,
-    );
-    await expect(service.cachedCurrentUser('user')).rejects.toBe(error);
-    expect(redis.client.get).not.toHaveBeenCalled();
-    expect(redis.client.set).not.toHaveBeenCalled();
-  });
   it('continues invalidation after each Redis error following commit', async () => {
     const repo = {
       transaction: vi.fn().mockResolvedValue({

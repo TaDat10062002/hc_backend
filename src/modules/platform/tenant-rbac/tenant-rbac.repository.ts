@@ -16,7 +16,9 @@ export const roleSelect = {
 } as const;
 
 export type RoleRow = Prisma.rolesGetPayload<{ select: typeof roleSelect }>;
-
+export type TenantPermissionRow = Prisma.rolesGetPayload<{
+  select: typeof roleSelect;
+}>;
 @Injectable()
 export class TenantRbacRepository {
   constructor(private readonly prisma: PrismaService) {}

@@ -80,13 +80,13 @@ export class AuthController {
   async me(@Req() req: Request) {
     const identity = await this.auth.currentSession(req);
     return {
-      id: identity.id,
-      email: identity.email,
-      name: identity.name,
-      avatar_url: identity.avatar_url,
-      tenantId: identity.tenantId,
-      role: identity.role,
-      permissions: identity.permissions,
+      id: identity?.id,
+      email: identity?.email,
+      name: identity?.name,
+      avatar_url: identity?.avatar_url,
+      tenantId: identity?.tenantId,
+      role: identity?.role,
+      permissions: identity?.permissions,
     };
   }
 

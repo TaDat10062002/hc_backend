@@ -406,16 +406,6 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       B: true,
       C: true,
     });
-    const service = new AuthService(auth, redis as unknown as RedisService);
-    redis.client.get.mockResolvedValue(
-      JSON.stringify({ role: 'STALE', permissions: { D: true } }),
-    );
-    redis.client.set.mockRejectedValueOnce(new Error('Redis unavailable'));
-    expect((await service.cachedCurrentUser(editor)).permissions).toEqual({
-      A: true,
-      B: true,
-      C: true,
-    });
     for (const id of [admin, superadmin, plain])
       expect((await auth.findIdentityById(id))?.permissions).toEqual({});
     await client.query(

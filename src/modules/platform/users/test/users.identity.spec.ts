@@ -64,14 +64,14 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
       { authorize: async () => {} } as unknown as SuperadminAuthService,
       redis,
     );
-    expect((await auth.cachedCurrentUser(user.id)).name).toBe('Before');
-    await users.update('superadmin', user.id, { name: 'After' });
     const context = {
       session: {
         userId: user.id,
         save: (callback: (error?: Error) => void) => callback(),
       },
     } as unknown as Parameters<AuthService['currentSession']>[0];
+    expect((await auth.currentSession(context)).name).toBe('Before');
+    await users.update('superadmin', user.id, { name: 'After' });
     expect((await auth.currentSession(context)).name).toBe('After');
     expect(identity).toHaveBeenCalledTimes(2);
     expect(redis.client.set).toHaveBeenLastCalledWith(

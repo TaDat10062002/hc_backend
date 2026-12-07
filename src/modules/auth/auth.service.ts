@@ -54,7 +54,17 @@ export class AuthService {
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     const session = context.session;
-    const identity = await this.cachedCurrentUser(session.userId!);
+    const key = `auth:identity:${session.userId}`;
+    const cached = await this.redis.client.get(key);
+    let identity: Awaited<ReturnType<AuthService['currentUser']>>;
+    if (cached) {
+      identity = JSON.parse(cached);
+      return identity;
+    }
+    identity = await this.currentUser(session.userId!);
+    await this.redis.client.set(key, JSON.stringify(identity), {
+      EX: IDENTITY_CACHE_TTL_SECONDS,
+    });
     session.tenantId = identity.tenantId;
     session.role = identity.role;
     session.permissions = identity.permissions;
@@ -148,19 +158,5 @@ export class AuthService {
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     return user;
-  }
-
-  async cachedCurrentUser(userId: string) {
-    const key = `auth:identity:${userId}`;
-    // Authorization always comes from the database, including after late cache writes.
-    const identity = await this.currentUser(userId);
-    try {
-      await this.redis.client.set(key, JSON.stringify(identity), {
-        EX: IDENTITY_CACHE_TTL_SECONDS,
-      });
-    } catch {
-      // Cache availability cannot change the current database authorization.
-    }
-    return identity;
   }
 }

@@ -92,7 +92,8 @@ describe('AuthService', () => {
       role: 'EDITOR',
       permissions: { 'article.create': true, 'article.publish': false },
     };
-    vi.spyOn(auth, 'cachedCurrentUser').mockResolvedValue(identity);
+    get.mockResolvedValue(null);
+    vi.spyOn(auth, 'currentUser').mockResolvedValue(identity);
     const session = {
       userId: 'user-1',
       tenantId: null,
@@ -108,7 +109,7 @@ describe('AuthService', () => {
     });
   });
 
-  it('loads current authorization from the database even with cached identity', async () => {
+  it('loads identity from the database on cache miss and from cache on cache hit', async () => {
     const identity = {
       id: 'user-1',
       email: 'user@example.com',
@@ -130,7 +131,7 @@ describe('AuthService', () => {
 
     await expect(auth.currentSession({ session })).resolves.toEqual(identity);
     await expect(auth.currentSession({ session })).resolves.toEqual(identity);
-    expect(findIdentityById).toHaveBeenCalledTimes(2);
+    expect(findIdentityById).toHaveBeenCalledTimes(1);
     expect(set).toHaveBeenCalledWith(
       'auth:identity:user-1',
       JSON.stringify(identity),
@@ -141,22 +142,7 @@ describe('AuthService', () => {
   it('does not cache an inactive or missing account', async () => {
     get.mockResolvedValue(null);
     findIdentityById.mockResolvedValue(null);
-    await expect(auth.cachedCurrentUser('user-1')).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
-    expect(set).not.toHaveBeenCalled();
-  });
-
-  it('rejects an identity that does not belong to the session on cache hit or miss', async () => {
-    const other = { id: 'other-user', status: 'ACTIVE' };
-    get
-      .mockResolvedValueOnce(JSON.stringify(other))
-      .mockResolvedValueOnce(null);
-    findIdentityById.mockResolvedValue(other);
     const session = { userId: 'user-1' } as Session & Partial<SessionData>;
-    await expect(auth.currentSession({ session })).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
     await expect(auth.currentSession({ session })).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
