@@ -29,6 +29,7 @@ import { BulkDeleteUsersDto } from './dto/bulk-delete-users.dto.js';
 import { BulkRestoreUsersDto } from './dto/bulk-restore-users.dto.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
 import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
+import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserPasswordDto } from './dto/user-password.dto.js';
 import { UserStatusDto } from './dto/user-status.dto.js';
 import { UsersService } from './users.service.js';
@@ -40,6 +41,7 @@ const user = {
   avatar_url: null,
   tenant_id: '33333333-3333-4333-8333-333333333333',
   role: 'EDITOR',
+  role_id: '55555555-5555-4555-8555-555555555555',
   status: 'ACTIVE',
   createdAt: '2026-11-20T00:00:00Z',
   updatedAt: '2026-11-20T00:00:00Z',
@@ -155,6 +157,22 @@ export class UsersController {
   @ResponseMessage('User created successfully')
   create(@Req() req: Request, @Body() dto: CreateUserDto) {
     return this.users.create(req.session?.userId, dto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary: 'Update name and/or role of a tenant user',
+    description:
+      'Accepts only name and role_id; at least one is required. The role must belong to the user tenant or be a system role other than SUPERADMIN. At most one ACTIVE ADMIN per tenant and its role cannot be changed. A DELETED user can only be updated when it is an ADMIN, by sending role_id of a non-ADMIN role.',
+  })
+  @ApiOkResponse({ content: response(user) })
+  @ResponseMessage('User updated successfully')
+  update(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.users.update(req.session?.userId, id, dto);
   }
 
   @Patch(':id/status')

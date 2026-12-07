@@ -94,7 +94,7 @@ export class TenantRbacRepository {
       Prisma.sql`
       SELECT id, tenant_id, code, name, description, created_at, updated_at,
       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS timestamp
-      FROM roles WHERE tenant_id = ${tenantId}::uuid
+      FROM roles WHERE (tenant_id = ${tenantId}::uuid OR (tenant_id IS NULL AND code = 'ADMIN'))
       AND (code ILIKE ${pattern} OR name ILIKE ${pattern})
       ${cursor ? Prisma.sql`AND (created_at, id) < (${cursor.timestamp}::timestamptz, ${cursor.id}::uuid)` : Prisma.empty}
       ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}`,

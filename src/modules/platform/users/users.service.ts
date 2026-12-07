@@ -51,6 +51,7 @@ export class UsersService {
       avatar_url: row.avatar_url,
       tenant_id: row.tenant_id,
       role: row.roles?.code ?? null,
+      role_id: row.role_id,
       status: row.status,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

@@ -126,7 +126,7 @@ function createRbacRoutes(platform: boolean) {
     @ApiOperation({
       summary: 'List tenant roles using a cursor',
       description:
-        'Default limit 20, maximum 100. Cursor must match tenant and search.',
+        'Includes the system ADMIN role and tenant roles. Default limit 20, maximum 100. Cursor must match tenant and search.',
     })
     @ApiOkResponse({
       description: 'Envelope data: items, nextCursor, hasMore.',

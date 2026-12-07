@@ -251,27 +251,6 @@ describe('UsersRepository (mock transactions; no database)', () => {
     expect(tx.users.create).not.toHaveBeenCalled();
   });
 
-  it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('blocks tenant changes for role %s in every status', async (role) => {
-    for (const status of ['ACTIVE', 'INACTIVE']) {
-      current = { ...row(), status, roles: role === null ? null : { code: role } } as unknown as ReturnType<typeof row>;
-      await expect(repository.update(id, { tenant_id: target, name: 'Changed', role: 'ADMIN' })).rejects.toThrow('User cannot change tenant');
-      expect(tx.users.update).not.toHaveBeenCalled();
-      expect(tx.users.count).not.toHaveBeenCalled();
-    }
-  });
-
-  it('blocks moving an ADMIN even when demoted in the same PATCH', async () => {
-    current!.roles.code = 'ADMIN';
-    await expect(
-      perform(
-        repository,
-        { kind: 'update', data: { tenant_id: target, role: 'EDITOR' } },
-        id,
-      ),
-    ).rejects.toThrow('User cannot change tenant');
-    expect(tx.users.update).not.toHaveBeenCalled();
-  });
-
   it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('preserves tenant on every lifecycle operation for role %s', async (role) => {
     current = { ...row(), roles: role === null ? null : { code: role } } as unknown as ReturnType<typeof row>;
     await repository.setStatus(id, 'INACTIVE');
@@ -291,7 +270,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
     tx.tenants.findUnique.mockResolvedValue({ status: 'INACTIVE' });
     await perform(
       repository,
-      { kind: 'update', data: { tenant_id: tenant, name: 'New' } },
+      { kind: 'update', data: { name: 'New' } },
       id,
     );
     await perform(repository, { kind: 'status', status: 'INACTIVE' }, id);
@@ -330,7 +309,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
     current!.roles.code = 'ADMIN';
     await perform(
       repository,
-      { kind: 'update', data: { avatar_url: null } },
+      { kind: 'update', data: { name: 'New' } },
       id,
     );
     expect(tx.users.findFirst).toHaveBeenLastCalledWith(
@@ -339,7 +318,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
       }),
     );
     expect(tx.users.update.mock.calls[0][0].data).toEqual({
-      avatar_url: null,
+      name: 'New',
       updated_at: expect.any(Date),
     });
   });

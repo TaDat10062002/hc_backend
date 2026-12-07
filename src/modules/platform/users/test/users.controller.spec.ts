@@ -429,48 +429,35 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     expect(await verify(persisted.password_hash, password)).toBe(true);
   });
 
-  it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])(
-    'keeps the removed PATCH route unavailable for role %s without writes or cache cleanup',
-    async (role) => {
-      for (const status of ['ACTIVE', 'INACTIVE']) {
-        repository.findById.mockResolvedValue({ ...row(), status, roles: role ? { code: role } : null });
-        for (const tenant_id of [tenant, target]) {
-          await api().patch(`/api/v1/users/${id}`).set('x-session', 'yes')
-            .send({ tenant_id, role_id: roleId, role: 'EDITOR', name: 'Changed' }).expect(404);
-        }
-      }
-      expect(repository.findById).not.toHaveBeenCalled();
-      expect(repository.update).not.toHaveBeenCalled();
-      expect(del).not.toHaveBeenCalled();
-      expect(incr).not.toHaveBeenCalled();
-    },
-  );
-
   it.each([
     {},
     { name: null },
-    { email: null },
-    { role: null },
-    { tenant_id: null },
+    { name: '  ' },
+    { role_id: 'EDITOR' },
+    { role_id: null },
+    { email: 'new@example.com' },
+    { role: 'ADMIN' },
+    { tenant_id: target },
     { status: 'ACTIVE' },
-    { password: 'new-password' },
-    { email_verified_at: '2026-01-01' },
-  ])('returns 404 for the removed PATCH route with body %j', async (body) => {
+  ])('rejects PATCH body %j without writes', async (body) => {
     await api()
       .patch(`/api/v1/users/${id}`)
       .set('x-session', 'yes')
       .send(body)
-      .expect(404);
-    for (const method of [
-      repository.create,
-      repository.update,
-      repository.setStatus,
-      repository.delete,
-      repository.restore,
-      repository.updatePassword,
-    ])
-      expect(method).not.toHaveBeenCalled();
+      .expect(400);
+    expect(repository.update).not.toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it('passes only name and role_id to the update', async () => {
+    repository.update.mockResolvedValue(row());
+    await api()
+      .patch(`/api/v1/users/${id}`)
+      .set('x-session', 'yes')
+      .send({ name: ' New ', role_id: roleId.toUpperCase() })
+      .expect(200);
+    expect(repository.update).toHaveBeenCalledWith(id, { name: 'New', role_id: roleId });
+    expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
   });
 
   it.each([
@@ -745,7 +732,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       path.startsWith('/api/v1/users'),
     );
     expect(paths).toHaveLength(7);
-    expect(doc.paths['/api/v1/users/{id}']?.patch).toBeUndefined();
+    expect(doc.paths['/api/v1/users/{id}']?.patch).toBeDefined();
     expect(doc.paths['/api/v1/users']?.post?.responses['201']).toBeDefined();
     const schema = doc.components?.schemas?.CreateUserDto;
     expect(schema && 'properties' in schema ? schema.required?.slice().sort() : []).toEqual(

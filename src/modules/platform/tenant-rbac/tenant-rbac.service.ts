@@ -241,11 +241,11 @@ export class TenantRbacService {
           unassign &&
           users.some((u) => u.role_id !== null && u.role_id !== dto.role_id)
         )
-        throw tenantRbacError(
-          TenantRbacErrorCode.USER_HAS_DIFFERENT_ROLE,
-          'User has a different role.',
-          409,
-        );
+          throw tenantRbacError(
+            TenantRbacErrorCode.USER_HAS_DIFFERENT_ROLE,
+            'User has a different role.',
+            409,
+          );
         const affected = users
           .filter((u) =>
             unassign ? u.role_id === dto.role_id : u.role_id !== dto.role_id,

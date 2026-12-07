@@ -84,7 +84,7 @@ Role được lưu cho tài khoản và dùng để xác định SUPERADMIN. Ch�
 
 Chưa có lớp authorization hoặc decorator kiểm tra vai trò/quyền. Các API tài khoản vẫn xác minh session trong dịch vụ auth khi cần.
 
-Danh mục 36 mã trong `system_permissions` chỉ phục vụ checkbox tạo gói; các mã `.own`, `.all`, quyền category và section chưa được guard hay nghiệp vụ thực thi. Khi các module tương ứng được xây dựng, quyền truy cập dữ liệu phải được thiết kế riêng.
+Danh mục 52 mã trong `system_permissions` chỉ phục vụ checkbox tạo gói; các mã `.own`, `.all`, quyền category và section chưa được guard hay nghiệp vụ thực thi. Khi các module tương ứng được xây dựng, quyền truy cập dữ liệu phải được thiết kế riêng.
 
 The configured database was inspected read-only during development: `users` and `tenants` have RLS enabled, neither had policies visible to the connected role, `users.role` was absent, and no `_prisma_migrations` table existed. `users` has checks for normalized email, nonblank name, and nonblank password hash. Reinspect the actual target and its policies, ownership, constraints and indexes before deployment; metadata may change or be hidden by privileges.
 
@@ -150,13 +150,13 @@ Mọi response JSON dùng `{ "success": boolean, "data": ..., "message": string 
 
 ### Danh mục quyền hệ thống cho giao diện tạo gói
 
-`GET /api/v1/system-permissions` chỉ cho tài khoản SUPERADMIN đang hoạt động với session hợp lệ gọi. API trả toàn bộ 36 quyền từ bảng `system_permissions`, theo thứ tự hiển thị, không có bộ lọc hoặc phân trang. Không có API tạo, sửa hoặc xóa danh mục. Thiếu session hoặc tài khoản không hoạt động trả 401; role khác SUPERADMIN trả 403.
+`GET /api/v1/system-permissions` chỉ cho tài khoản SUPERADMIN đang hoạt động với session hợp lệ gọi. API trả toàn bộ 52 quyền từ bảng `system_permissions`, theo thứ tự hiển thị, không có bộ lọc hoặc phân trang. Không có API tạo, sửa hoặc xóa danh mục. Thiếu session hoặc tài khoản không hoạt động trả 401; role khác SUPERADMIN trả 403.
 
-Sau khi xác minh tài khoản ở mỗi request, API đọc danh mục từ Redis. Cache miss sẽ đọc PostgreSQL rồi lưu kết quả dưới key `system-permissions:catalog:v2` trong 24 giờ. Giá trị Redis là JSON có dạng `{ "permissions": [...] }`, được xuống dòng và thụt lề để dễ kiểm tra; response API vẫn trả mảng quyền trong `data`. Khi sửa danh mục bằng migration, đổi phiên bản cache key hoặc chờ TTL hết để nhận dữ liệu mới.
+Sau khi xác minh tài khoản ở mỗi request, API đọc danh mục từ Redis. Cache miss sẽ đọc PostgreSQL rồi lưu kết quả dưới key `system-permissions:catalog:v6` trong 24 giờ. Giá trị Redis là JSON có dạng `{ "permissions": [...] }`, được xuống dòng và thụt lề để dễ kiểm tra; response API vẫn trả mảng quyền trong `data`. Khi sửa danh mục bằng migration, đổi phiên bản cache key hoặc chờ TTL hết để nhận dữ liệu mới.
 
-Mỗi phần tử của `data` có dạng `{ "code": "category.delete", "name": "Xóa mềm category", "description": "Mục quyền xóa mềm category", "groupCode": "category", "displayOrder": 80 }`. UI dùng `code` làm giá trị checkbox và `groupCode` để gom nhóm: `user`, `category`, `section`, `article`, `review`, `media`, `settings`, `child_tenant`. Nhóm nội dung phản ánh cấu trúc dự kiến `category → section → article`.
+Mỗi phần tử của `data` có dạng `{ "code": "category.delete", "name": "Xóa mềm category", "description": "Mục quyền xóa mềm category", "groupCode": "category", "displayOrder": 80 }`. UI dùng `code` làm giá trị checkbox và `groupCode` để gom nhóm: `user`, `role`, `category`, `section`, `article`, `review`, `media`, `settings`, `chatbot`. Nhóm nội dung phản ánh cấu trúc dự kiến `category → section → article`.
 
-36 mã này hiện chỉ được lưu và trả về cho giao diện chọn quyền khi tạo gói. Việc chọn hoặc nhận một mã chưa thực thi quyền tương ứng; các thao tác xóa mềm, khôi phục và các chức năng nội dung chưa được triển khai bởi danh mục này.
+52 mã này hiện chỉ được lưu và trả về cho giao diện chọn quyền khi tạo gói. Việc chọn hoặc nhận một mã chưa thực thi quyền tương ứng; các thao tác xóa mềm, khôi phục và các chức năng nội dung chưa được triển khai bởi danh mục này.
 
 ### Quản lý tenant
 

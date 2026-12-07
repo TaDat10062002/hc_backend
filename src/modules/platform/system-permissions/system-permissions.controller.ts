@@ -19,7 +19,7 @@ export class SystemPermissionsController {
   @Get()
   @ApiCookieAuth('helpcenter.sid')
   @ApiOperation({ summary: 'Get the full permission catalog for plan creation' })
-  @ApiOkResponse({ description: 'The full catalog of 36 system permissions.' })
+  @ApiOkResponse({ description: 'The full catalog of 52 system permissions.' })
   @ApiUnauthorizedResponse({ description: 'Sign-in is required, the session is invalid, or the account is inactive.' })
   @ApiForbiddenResponse({ description: 'Only SUPERADMIN accounts can view the catalog.' })
   @ResponseMessage('System permission catalog retrieved successfully')

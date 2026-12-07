@@ -14,6 +14,7 @@ Response lỗi nghiệp vụ bổ sung `code` ở cấp cao nhất; giữ nguyê
 | `USER_TENANT_PACKAGE_MISSING` | 409 | Tenant package is missing. |
 | `USER_LIMIT_REACHED` | 409 | Tenant user limit reached. |
 | `USER_REQUESTED_ROLE_MISSING` | 409 | Requested role is missing. |
+| `USER_ACTIVE_ADMIN_ROLE_LOCKED` | 409 | The role of an ACTIVE ADMIN cannot be changed. |
 | `USER_ACTIVE_ADMIN_ALREADY_EXISTS` | 409 | Tenant already has an ACTIVE ADMIN. |
 | `USER_CONCURRENT_MODIFICATION` | 409 | User changed concurrently. Please retry. |
 | `USER_INVALID_PAGINATION` | 400 | Invalid page or limit. |

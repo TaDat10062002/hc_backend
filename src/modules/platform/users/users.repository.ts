@@ -13,6 +13,7 @@ export const userSelect = {
   status: true,
   created_at: true,
   updated_at: true,
+  role_id: true,
   roles: { select: { code: true } },
 } as const;
 
@@ -64,21 +65,11 @@ export class UsersRepository {
     return this.transaction(async (tx) => {
       await this.lockTenants(tx, [data.tenant_id]);
       await this.checkAdmission(tx, data.tenant_id);
-      const role = await tx.roles.findFirst({
-        where: {
-          id: data.role_id,
-          OR: [{ tenant_id: data.tenant_id }, { tenant_id: null }],
-        },
-        select: { id: true, code: true },
-      });
-      if (!role)
-        throw userError(UserErrorCode.ROLE_NOT_FOUND, 'Role not found.', 404);
-      if (role.code === 'SUPERADMIN')
-        throw userError(
-          UserErrorCode.SUPERADMIN_NOT_ALLOWED,
-          'SUPERADMIN cannot be assigned to a tenant user.',
-          400,
-        );
+      const role = await this.findAssignableRole(
+        tx,
+        data.tenant_id,
+        data.role_id,
+      );
       await this.checkActiveAdmin(tx, data.tenant_id, role.code, 'ACTIVE');
       return tx.users.create({
         data: {
@@ -97,22 +88,33 @@ export class UsersRepository {
   update(id: string, data: UpdateUserDto): Promise<UserRow> {
     return this.transaction(async (tx) => {
       const current = await this.lockUser(tx, id);
-      this.checkStatus(current, false);
-      const targetId = data.tenant_id ?? current.tenant_id!;
-      if (targetId.toLowerCase() !== current.tenant_id!.toLowerCase())
+      // User ADMIN đã xóa chỉ được đổi sang quyền khác ADMIN.
+      const deletedAdmin =
+        current.status === 'DELETED' &&
+        current.roles?.code === 'ADMIN' &&
+        data.name === undefined;
+      if (!deletedAdmin) this.checkStatus(current, false);
+      const role =
+        data.role_id === undefined
+          ? undefined
+          : await this.findAssignableRole(tx, current.tenant_id!, data.role_id);
+      if (deletedAdmin && (!role || role.code === 'ADMIN'))
+        this.checkStatus(current, false);
+      if (
+        role &&
+        role.code !== 'ADMIN' &&
+        current.roles?.code === 'ADMIN' &&
+        current.status === 'ACTIVE'
+      )
         throw userError(
-          UserErrorCode.TENANT_CHANGE_NOT_ALLOWED,
-          'User cannot change tenant.',
+          UserErrorCode.ACTIVE_ADMIN_ROLE_LOCKED,
+          'The role of an ACTIVE ADMIN cannot be changed.',
           409,
         );
-      const roleId =
-        data.role === undefined
-          ? undefined
-          : await this.findRoleId(tx, data.role);
       await this.checkActiveAdmin(
         tx,
-        targetId,
-        data.role ?? current.roles?.code,
+        current.tenant_id!,
+        role?.code ?? current.roles?.code,
         current.status,
         id,
       );
@@ -120,11 +122,7 @@ export class UsersRepository {
         where: { id },
         data: {
           ...(data.name !== undefined ? { name: data.name } : {}),
-          ...(data.email !== undefined ? { email: data.email } : {}),
-          ...(data.avatar_url !== undefined
-            ? { avatar_url: data.avatar_url }
-            : {}),
-          ...(roleId !== undefined ? { role_id: roleId } : {}),
+          ...(role ? { role_id: role.id } : {}),
           updated_at: new Date(),
         },
         select: userSelect,
@@ -346,17 +344,27 @@ export class UsersRepository {
       );
   }
 
-  private async findRoleId(tx: Transaction, code: string) {
+  private async findAssignableRole(
+    tx: Transaction,
+    tenantId: string,
+    roleId: string,
+  ) {
     const role = await tx.roles.findFirst({
-      where: { code, tenant_id: null },
+      where: {
+        id: roleId,
+        OR: [{ tenant_id: tenantId }, { tenant_id: null }],
+      },
+      select: { id: true, code: true },
     });
     if (!role)
+      throw userError(UserErrorCode.ROLE_NOT_FOUND, 'Role not found.', 404);
+    if (role.code === 'SUPERADMIN')
       throw userError(
-        UserErrorCode.REQUESTED_ROLE_MISSING,
-        'Requested role is missing.',
-        409,
+        UserErrorCode.SUPERADMIN_NOT_ALLOWED,
+        'SUPERADMIN cannot be assigned to a tenant user.',
+        400,
       );
-    return role.id;
+    return role;
   }
 
   private async checkActiveAdmin(

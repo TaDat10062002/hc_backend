@@ -235,8 +235,8 @@ describe('Tenant user API lifecycle without database', () => {
     expect(stored.size).toBe(0);
     const first = await create('an@example.com').expect(201);
     const id = first.body.data.id;
-    for (const body of [{ name: 'Changed' }, { role: 'ADMIN' }, { role: 'EDITOR', tenant_id: destination }, { tenant_id: destination }]) {
-      await api().patch(`/api/v1/users/${id}`).send(body).expect(404);
+    for (const body of [{ role: 'ADMIN' }, { tenant_id: destination }]) {
+      await api().patch(`/api/v1/users/${id}`).send(body).expect(400);
     }
     expect(stored.get(id)).toMatchObject({ tenant_id: source, role_id: roles.get('EDITOR') });
     const admin = await create(
