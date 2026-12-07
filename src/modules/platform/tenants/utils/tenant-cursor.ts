@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { TenantErrorCode, tenantError } from '../errors/tenants-errors.js';
 
 export interface TenantCursor {
   v: 1;
@@ -39,6 +39,10 @@ export function decodeTenantCursor(token: string): TenantCursor {
       throw new Error();
     return row as unknown as TenantCursor;
   } catch {
-    throw new BadRequestException('Invalid tenant cursor.');
+    throw tenantError(
+      TenantErrorCode.INVALID_CURSOR,
+      'Invalid tenant cursor.',
+      400,
+    );
   }
 }

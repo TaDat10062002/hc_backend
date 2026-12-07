@@ -1,14 +1,13 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import {
   Prisma,
   type tenant_registration_status,
 } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
+import {
+  TenantRegistrationErrorCode,
+  tenantRegistrationError,
+} from './errors/tenant-registrations-errors.js';
 
 const detailInclude = {
   tenants: { select: { email: true } },
@@ -27,21 +26,32 @@ const detailInclude = {
 export class TenantRegistrationsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  changePackage(id: string, code: 'HC_FREE' | 'HC_PRO', period?: { startedAt: Date; endedAt: Date }) {
+  changePackage(
+    id: string,
+    code: 'HC_FREE' | 'HC_PRO',
+    period?: { startedAt: Date; endedAt: Date },
+  ) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
       const row = await tx.tenant_registrations.findUnique({
         where: { id },
         include: detailInclude,
       });
-      if (!row) throw new NotFoundException('Tenant registration not found.');
+      if (!row)
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.NOT_FOUND,
+          'Tenant registration not found.',
+          404,
+        );
 
       if (
         row.status !== 'ACTIVE' ||
         row.packages.code !== (code === 'HC_FREE' ? 'HC_PRO' : 'HC_FREE')
       )
-        throw new ConflictException(
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.PACKAGE_CHANGE_NOT_ALLOWED,
           'Invalid source package or registration status.',
+          409,
         );
 
       const target = await tx.packages.findUnique({
@@ -50,9 +60,18 @@ export class TenantRegistrationsRepository {
           package_permissions: { include: { system_permissions: true } },
         },
       });
-      if (!target) throw new NotFoundException(`Package ${code} not found.`);
+      if (!target)
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.PACKAGE_NOT_FOUND,
+          `Package ${code} not found.`,
+          404,
+        );
       if (code === 'HC_PRO' && !period)
-        throw new BadRequestException('started_at and ended_at are required for upgrade.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.UPGRADE_DATES_REQUIRED,
+          'started_at and ended_at are required for upgrade.',
+          400,
+        );
       if (code === 'HC_FREE') {
         const count = await tx.users.count({
           where: {
@@ -61,8 +80,10 @@ export class TenantRegistrationsRepository {
           },
         });
         if (count > target.max_users)
-          throw new ConflictException(
+          throw tenantRegistrationError(
+            TenantRegistrationErrorCode.DOWNGRADE_USER_LIMIT,
             `Tenant có ${count} user, vượt giới hạn ${target.max_users} của gói HC_FREE. Hãy xóa bớt user trước khi hạ gói.`,
+            409,
           );
       }
       await tx.tenant_permissions.deleteMany({
@@ -172,7 +193,12 @@ export class TenantRegistrationsRepository {
     });
   }
 
-  activate(id: string, startedAt: Date | null, endedAt: Date | null, passwordHash: string) {
+  activate(
+    id: string,
+    startedAt: Date | null,
+    endedAt: Date | null,
+    passwordHash: string,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE
@@ -197,7 +223,11 @@ export class TenantRegistrationsRepository {
       if (registration.status !== 'PENDING') return { kind: 'active' } as const;
       const isFree = registration.packages.code === 'HC_FREE';
       if (!isFree && (!startedAt || !endedAt))
-        throw new BadRequestException('startedAt and endedAt are required for this package.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.PACKAGE_DATES_REQUIRED,
+          'startedAt and endedAt are required for this package.',
+          400,
+        );
       const role = await tx.roles.findFirst({
         where: { code: 'ADMIN', tenant_id: null },
         select: { id: true },

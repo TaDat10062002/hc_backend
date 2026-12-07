@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { hash } from 'argon2';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
@@ -14,6 +9,10 @@ import { ListTenantRegistrationsQueryDto } from './dto/list-tenant-registrations
 import { UpdateTenantRegistrationDto } from './dto/update-tenant-registration.dto.js';
 import { UpgradeTenantRegistrationDto } from './dto/upgrade-tenant-registration.dto.js';
 import { TenantRegistrationsRepository } from './tenant-registrations.repository.js';
+import {
+  TenantRegistrationErrorCode,
+  tenantRegistrationError,
+} from './errors/tenant-registrations-errors.js';
 
 type DetailRow = NonNullable<
   Awaited<ReturnType<TenantRegistrationsRepository['findById']>>
@@ -86,8 +85,16 @@ export class TenantRegistrationsService {
     if (code === 'HC_PRO') {
       const startedAt = new Date(dto?.started_at ?? '');
       const endedAt = new Date(dto?.ended_at ?? '');
-      if (!Number.isFinite(startedAt.getTime()) || !Number.isFinite(endedAt.getTime()) || startedAt > endedAt)
-        throw new BadRequestException('started_at and ended_at are required; started_at must be before or equal to ended_at.');
+      if (
+        !Number.isFinite(startedAt.getTime()) ||
+        !Number.isFinite(endedAt.getTime()) ||
+        startedAt > endedAt
+      )
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.INVALID_DATES,
+          'started_at and ended_at are required; started_at must be before or equal to ended_at.',
+          400,
+        );
       period = { startedAt, endedAt };
     }
     const row = await this.repository.changePackage(id, code, period);
@@ -103,9 +110,17 @@ export class TenantRegistrationsService {
       return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
-        throw new ConflictException('Tenant already has a registration.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.ALREADY_EXISTS,
+          'Tenant already has a registration.',
+          409,
+        );
       if (this.isPrismaError(error, 'P2003'))
-        throw new BadRequestException('Tenant or package not found.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.TENANT_OR_PACKAGE_NOT_FOUND,
+          'Tenant or package not found.',
+          400,
+        );
       throw error;
     }
   }
@@ -125,7 +140,11 @@ export class TenantRegistrationsService {
       limit > 100 ||
       (page - 1) * limit > Number.MAX_SAFE_INTEGER
     )
-      throw new BadRequestException('Invalid page or limit.');
+      throw tenantRegistrationError(
+        TenantRegistrationErrorCode.INVALID_PAGINATION,
+        'Invalid page or limit.',
+        400,
+      );
     const search = query.search?.trim();
     const version = await this.cacheVersion();
     const key = `tenant-registrations:list:${version}:${JSON.stringify([page, limit, query.tenantId ?? null, query.status ?? null, search ?? null])}`;
@@ -163,7 +182,12 @@ export class TenantRegistrationsService {
     const cached = await this.redis.client.get(key);
     if (cached) return JSON.parse(cached) as RegistrationDetail;
     const row = await this.repository.findById(id);
-    if (!row) throw new NotFoundException('Tenant registration not found.');
+    if (!row)
+      throw tenantRegistrationError(
+        TenantRegistrationErrorCode.NOT_FOUND,
+        'Tenant registration not found.',
+        404,
+      );
     const result = this.detail(row);
     await this.redis.client.set(key, JSON.stringify(result), {
       EX: CACHE_TTL_SECONDS,
@@ -183,12 +207,22 @@ export class TenantRegistrationsService {
       return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2003'))
-        throw new BadRequestException('Package not found.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.PACKAGE_NOT_FOUND,
+          'Package not found.',
+          400,
+        );
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
-          throw new NotFoundException('Tenant registration not found.');
-        throw new ConflictException(
+          throw tenantRegistrationError(
+            TenantRegistrationErrorCode.NOT_FOUND,
+            'Tenant registration not found.',
+            404,
+          );
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.UPDATE_NOT_ALLOWED,
           'Only pending registrations can be updated.',
+          409,
         );
       }
       throw error;
@@ -203,8 +237,16 @@ export class TenantRegistrationsService {
       return { id };
     }
     if (!(await this.repository.findById(id)))
-      throw new NotFoundException('Tenant registration not found.');
-    throw new ConflictException('Only pending registrations can be deleted.');
+      throw tenantRegistrationError(
+        TenantRegistrationErrorCode.NOT_FOUND,
+        'Tenant registration not found.',
+        404,
+      );
+    throw tenantRegistrationError(
+      TenantRegistrationErrorCode.DELETE_NOT_ALLOWED,
+      'Only pending registrations can be deleted.',
+      409,
+    );
   }
 
   async deleteMany(userId: string | undefined, selectedIds: string[]) {
@@ -225,17 +267,27 @@ export class TenantRegistrationsService {
     if (!startedAt || !endedAt) {
       const registration = await this.repository.findById(id);
       if (!registration)
-        throw new NotFoundException('Tenant registration not found.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.NOT_FOUND,
+          'Tenant registration not found.',
+          404,
+        );
       if (registration.packages.code !== 'HC_FREE')
-        throw new BadRequestException('startedAt and endedAt are required for this package.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.PACKAGE_DATES_REQUIRED,
+          'startedAt and endedAt are required for this package.',
+          400,
+        );
     }
     if (
       (startedAt && !Number.isFinite(startedAt.getTime())) ||
       (endedAt && !Number.isFinite(endedAt.getTime())) ||
       (startedAt && endedAt && startedAt > endedAt)
     )
-      throw new BadRequestException(
+      throw tenantRegistrationError(
+        TenantRegistrationErrorCode.INVALID_DATE_RANGE,
         'startedAt must be before or equal to endedAt.',
+        400,
       );
 
     const initialPassword = '123456789';
@@ -247,10 +299,16 @@ export class TenantRegistrationsService {
         await hash(initialPassword),
       );
       if (result.kind === 'missing')
-        throw new NotFoundException('Tenant registration not found.');
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.NOT_FOUND,
+          'Tenant registration not found.',
+          404,
+        );
       if (result.kind === 'active')
-        throw new ConflictException(
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.ACTIVATION_NOT_ALLOWED,
           'Only pending registrations can be activated.',
+          409,
         );
       await this.invalidateCache();
       await this.redis.client.incr('users:cache:version');
@@ -277,8 +335,10 @@ export class TenantRegistrationsService {
       };
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
-        throw new ConflictException(
+        throw tenantRegistrationError(
+          TenantRegistrationErrorCode.ACTIVATION_CONFLICT,
           'Admin email, ACTIVE tenant ADMIN or tenant permission already exists.',
+          409,
         );
       throw error;
     }

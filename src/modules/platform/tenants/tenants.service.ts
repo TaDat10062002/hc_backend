@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
@@ -13,7 +8,11 @@ import { ListActiveTenantsQueryDto } from './dto/list-active-tenants-query.dto.j
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
 import { TenantsRepository } from './tenants.repository.js';
-import { decodeTenantCursor, encodeTenantCursor } from './utils/tenant-cursor.js';
+import {
+  decodeTenantCursor,
+  encodeTenantCursor,
+} from './utils/tenant-cursor.js';
+import { TenantErrorCode, tenantError } from './errors/tenants-errors.js';
 
 const CACHE_VERSION_KEY = 'tenants:cache:version';
 const CACHE_TTL_SECONDS = 60 * 60;
@@ -45,7 +44,7 @@ export class TenantsService {
     await this.authorize(userId);
     const limit = Number(query.limit ?? 100);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
-      throw new BadRequestException('Invalid limit.');
+      throw tenantError(TenantErrorCode.INVALID_LIMIT, 'Invalid limit.', 400);
     const cursor =
       query.cursor === undefined ? undefined : decodeTenantCursor(query.cursor);
     const rows = await this.repository.listActive(limit, cursor);
@@ -112,7 +111,11 @@ export class TenantsService {
       return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2002'))
-        throw new ConflictException('Tenant email or slug already exists.');
+        throw tenantError(
+          TenantErrorCode.EMAIL_OR_SLUG_ALREADY_EXISTS,
+          'Tenant email or slug already exists.',
+          409,
+        );
       throw error;
     }
   }
@@ -132,7 +135,11 @@ export class TenantsService {
       limit > 100 ||
       (page - 1) * limit > Number.MAX_SAFE_INTEGER
     )
-      throw new BadRequestException('Invalid page or limit.');
+      throw tenantError(
+        TenantErrorCode.INVALID_PAGINATION,
+        'Invalid page or limit.',
+        400,
+      );
     const search = query.search?.trim();
     const version = await this.cacheVersion();
     const key = `tenants:list:${version}:${JSON.stringify([page, limit, query.status ?? null, search ?? null])}`;
@@ -171,7 +178,8 @@ export class TenantsService {
     if (cached)
       return JSON.parse(cached) as ReturnType<TenantsService['detail']>;
     const row = await this.repository.findById(id);
-    if (!row) throw new NotFoundException('Tenant not found.');
+    if (!row)
+      throw tenantError(TenantErrorCode.NOT_FOUND, 'Tenant not found.', 404);
     const result = this.detail(row);
     await this.redis.client.set(key, JSON.stringify(result), {
       EX: CACHE_TTL_SECONDS,
@@ -188,13 +196,23 @@ export class TenantsService {
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
-          throw new NotFoundException('Tenant not found.');
-        throw new ConflictException(
+          throw tenantError(
+            TenantErrorCode.NOT_FOUND,
+            'Tenant not found.',
+            404,
+          );
+        throw tenantError(
+          TenantErrorCode.STATUS_NOT_ALLOWED,
           'Tenant status does not allow this operation.',
+          409,
         );
       }
       if (this.isPrismaError(error, 'P2002'))
-        throw new ConflictException('Tenant email or slug already exists.');
+        throw tenantError(
+          TenantErrorCode.EMAIL_OR_SLUG_ALREADY_EXISTS,
+          'Tenant email or slug already exists.',
+          409,
+        );
       throw error;
     }
   }
@@ -216,9 +234,15 @@ export class TenantsService {
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
-          throw new NotFoundException('Tenant not found.');
-        throw new ConflictException(
+          throw tenantError(
+            TenantErrorCode.NOT_FOUND,
+            'Tenant not found.',
+            404,
+          );
+        throw tenantError(
+          TenantErrorCode.STATUS_NOT_ALLOWED,
           'Tenant status does not allow this operation.',
+          409,
         );
       }
       throw error;
@@ -238,9 +262,15 @@ export class TenantsService {
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
-          throw new NotFoundException('Tenant not found.');
-        throw new ConflictException(
+          throw tenantError(
+            TenantErrorCode.NOT_FOUND,
+            'Tenant not found.',
+            404,
+          );
+        throw tenantError(
+          TenantErrorCode.STATUS_NOT_ALLOWED,
           'Tenant status does not allow this operation.',
+          409,
         );
       }
       throw error;
@@ -263,9 +293,15 @@ export class TenantsService {
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {
         if (!(await this.repository.findById(id)))
-          throw new NotFoundException('Tenant not found.');
-        throw new ConflictException(
+          throw tenantError(
+            TenantErrorCode.NOT_FOUND,
+            'Tenant not found.',
+            404,
+          );
+        throw tenantError(
+          TenantErrorCode.STATUS_NOT_ALLOWED,
           'Tenant status does not allow this operation.',
+          409,
         );
       }
       throw error;

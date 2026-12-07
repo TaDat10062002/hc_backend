@@ -34,9 +34,11 @@ import { BulkRoleDto } from './dto/bulk-role.dto.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { DeleteRolesDto } from './dto/delete-roles.dto.js';
 import { EmptyRbacQueryDto } from './dto/empty-rbac-query.dto.js';
+import { ListRolesCursorDto } from './dto/list-roles-cursor.dto.js';
 import { ListRolesDto } from './dto/list-roles.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { TenantRbacService } from './tenant-rbac.service.js';
+
 const roleExample = {
   id: '11111111-1111-4111-8111-111111111111',
   tenant_id: '22222222-2222-4222-8222-222222222222',
@@ -46,20 +48,25 @@ const roleExample = {
   createdAt: '2026-11-24T00:00:00.000Z',
   updatedAt: '2026-11-24T00:00:00.000Z',
 };
+
 const detailExample = {
   ...roleExample,
   permissionCodes: ['user.read'],
   effectivePermissionCodes: ['user.read'],
 };
+
 const content = (data: unknown) => ({
   'application/json': {
     example: { success: true, message: 'Thành công', data },
   },
 });
+
 function createRbacRoutes(platform: boolean) {
   abstract class RbacRoutes {
     abstract readonly platform: boolean;
+
     constructor(readonly rbac: TenantRbacService) {}
+
     context(request: Request) {
       if (this.platform && !isUUID(String(request.params.tenant_id)))
         throw new BadRequestException('Invalid tenant UUID.');
@@ -73,6 +80,7 @@ function createRbacRoutes(platform: boolean) {
         request.params.tenant_id as string | undefined,
       );
     }
+
     @Get('permissions')
     @ApiOperation({ summary: 'Read current tenant permission snapshot' })
     @ApiOkResponse({
@@ -88,10 +96,37 @@ function createRbacRoutes(platform: boolean) {
       description:
         'Envelope data: array of code, name, description, groupCode, displayOrder.',
     })
-    async permissions(@Req() req: Request, @Query() _query: EmptyRbacQueryDto) {
-      return this.rbac.permissions(await this.context(req));
+    async permissions(
+      @Req() request: Request,
+      @Query() _query: EmptyRbacQueryDto,
+    ) {
+      return this.rbac.permissions(await this.context(request));
     }
+
     @Get('roles')
+    @ApiOperation({
+      summary: 'List tenant roles with pagination and search',
+      description: 'Default page 1, default limit 20, maximum 100.',
+    })
+    @ApiOkResponse({
+      description: 'Envelope data: items and pagination metadata.',
+      content: content({
+        items: [roleExample],
+        pagination: {
+          page: 1,
+          limit: 20,
+          total: 1,
+          totalPages: 1,
+          hasPrevious: false,
+          hasNext: false,
+        },
+      }),
+    })
+    async list(@Req() request: Request, @Query() query: ListRolesDto) {
+      return this.rbac.list(await this.context(request), query);
+    }
+
+    @Get('roles/cursor')
     @ApiOperation({
       summary: 'List tenant roles using a cursor',
       description:
@@ -105,9 +140,13 @@ function createRbacRoutes(platform: boolean) {
         hasMore: false,
       }),
     })
-    async list(@Req() req: Request, @Query() query: ListRolesDto) {
-      return this.rbac.list(await this.context(req), query);
+    async listCursor(
+      @Req() request: Request,
+      @Query() query: ListRolesCursorDto,
+    ) {
+      return this.rbac.listCursor(await this.context(request), query);
     }
+
     @Post('roles')
     @ApiOperation({ summary: 'Create a tenant role' })
     @ApiBody({ type: CreateRoleDto })
@@ -117,12 +156,13 @@ function createRbacRoutes(platform: boolean) {
         'Envelope data: role metadata, permissionCodes, effectivePermissionCodes.',
     })
     async create(
-      @Req() req: Request,
+      @Req() request: Request,
       @Body() dto: CreateRoleDto,
       @Query() _query: EmptyRbacQueryDto,
     ) {
-      return this.rbac.create(await this.context(req), dto);
+      return this.rbac.create(await this.context(request), dto);
     }
+
     @Delete('roles')
     @HttpCode(200)
     @ApiOperation({
@@ -136,12 +176,13 @@ function createRbacRoutes(platform: boolean) {
       content: content({ deletedCount: 1 }),
     })
     async deleteMany(
-      @Req() req: Request,
+      @Req() request: Request,
       @Body() dto: DeleteRolesDto,
       @Query() _query: EmptyRbacQueryDto,
     ) {
-      return this.rbac.deleteMany(await this.context(req), dto.ids);
+      return this.rbac.deleteMany(await this.context(request), dto.ids);
     }
+
     @Post('roles/bulk-assign')
     @HttpCode(200)
     @ApiOperation({
@@ -155,12 +196,13 @@ function createRbacRoutes(platform: boolean) {
       content: content({ assignedCount: 1 }),
     })
     async assign(
-      @Req() req: Request,
+      @Req() request: Request,
       @Body() dto: BulkRoleDto,
       @Query() _query: EmptyRbacQueryDto,
     ) {
-      return this.rbac.bulk(await this.context(req), dto, false);
+      return this.rbac.bulk(await this.context(request), dto, false);
     }
+
     @Post('roles/bulk-unassign')
     @HttpCode(200)
     @ApiOperation({
@@ -174,12 +216,13 @@ function createRbacRoutes(platform: boolean) {
       content: content({ unassignedCount: 1 }),
     })
     async unassign(
-      @Req() req: Request,
+      @Req() request: Request,
       @Body() dto: BulkRoleDto,
       @Query() _query: EmptyRbacQueryDto,
     ) {
-      return this.rbac.bulk(await this.context(req), dto, true);
+      return this.rbac.bulk(await this.context(request), dto, true);
     }
+
     @Get('roles/:id')
     @ApiOperation({
       summary: 'Read tenant role and configured/effective permissions',
@@ -190,12 +233,13 @@ function createRbacRoutes(platform: boolean) {
         'Envelope data: role metadata, permissionCodes, effectivePermissionCodes.',
     })
     async findOne(
-      @Req() req: Request,
+      @Req() request: Request,
       @Param('id', ParseUUIDPipe) id: string,
       @Query() _query: EmptyRbacQueryDto,
     ) {
-      return this.rbac.findOne(await this.context(req), id);
+      return this.rbac.findOne(await this.context(request), id);
     }
+
     @Patch('roles/:id')
     @ApiOperation({
       summary: 'Update tenant role',
@@ -208,14 +252,15 @@ function createRbacRoutes(platform: boolean) {
       content: content(detailExample),
     })
     async update(
-      @Req() req: Request,
+      @Req() request: Request,
       @Param('id', ParseUUIDPipe) id: string,
       @Body() dto: UpdateRoleDto,
       @Query() _query: EmptyRbacQueryDto,
     ) {
-      return this.rbac.update(await this.context(req), id, dto);
+      return this.rbac.update(await this.context(request), id, dto);
     }
   }
+
   if (platform) {
     for (const key of Object.getOwnPropertyNames(RbacRoutes.prototype).filter(
       (k) => !['constructor', 'context'].includes(k),
@@ -231,13 +276,16 @@ function createRbacRoutes(platform: boolean) {
       );
     }
   }
+
   return RbacRoutes;
 }
+
 const pipe = new ValidationPipe({
   transform: true,
   whitelist: true,
   forbidNonWhitelisted: true,
 });
+
 @Controller('tenant')
 @ApiTags('Admin - Tenant RBAC')
 @ApiCookieAuth('helpcenter.sid')
@@ -256,10 +304,12 @@ const pipe = new ValidationPipe({
 })
 export class TenantRbacController extends createRbacRoutes(false) {
   readonly platform = false;
+
   constructor(rbac: TenantRbacService) {
     super(rbac);
   }
 }
+
 @Controller('tenants/:tenant_id')
 @ApiTags('Superadmin - Tenant RBAC')
 @ApiCookieAuth('helpcenter.sid')
@@ -282,6 +332,7 @@ export class TenantRbacController extends createRbacRoutes(false) {
 })
 export class PlatformTenantRbacController extends createRbacRoutes(true) {
   readonly platform = true;
+
   constructor(rbac: TenantRbacService) {
     super(rbac);
   }

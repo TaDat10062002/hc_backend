@@ -1,11 +1,8 @@
 import {
-  BadRequestException,
-  ConflictException,
   HttpException,
   Injectable,
   InternalServerErrorException,
   Logger,
-  NotFoundException,
 } from '@nestjs/common';
 import { hash } from 'argon2';
 import { Prisma } from '../../../generated/prisma/client.js';
@@ -19,6 +16,7 @@ import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserPasswordDto } from './dto/user-password.dto.js';
 import { UserStatusDto } from './dto/user-status.dto.js';
 import { UsersRepository, type UserRow } from './users.repository.js';
+import { UserErrorCode, userError } from './errors/users-errors.js';
 
 const CACHE_VERSION_KEY = 'users:cache:version';
 const CACHE_TTL_SECONDS = 60 * 60;
@@ -75,7 +73,11 @@ export class UsersService {
       limit > 100 ||
       !Number.isSafeInteger(offset)
     )
-      throw new BadRequestException('Invalid page or limit.');
+      throw userError(
+        UserErrorCode.INVALID_PAGINATION,
+        'Invalid page or limit.',
+        400,
+      );
     const search = query.search?.trim();
     const version = await this.cacheVersion();
     const key = `users:list:${version}:${JSON.stringify([page, limit, query.tenant_id ?? null, query.status ?? null, search ?? null])}`;
@@ -119,7 +121,7 @@ export class UsersService {
     const cached = await this.redis.client.get(key);
     if (cached) return JSON.parse(cached) as UserDetail;
     const row = await this.repository.findById(id);
-    if (!row) throw new NotFoundException('User not found.');
+    if (!row) throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
     const result = this.detail(row);
     await this.redis.client.set(key, JSON.stringify(result), {
       EX: CACHE_TTL_SECONDS,
@@ -144,12 +146,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
-        throw new ConflictException(
-          /tenant_id|users_one_active_admin_per_tenant/.test(target)
-            ? 'Tenant already has an ACTIVE ADMIN.'
-            : 'User email already exists.',
-        );
+        throw this.uniqueConflict(error);
       }
 
       if (error instanceof HttpException) throw error;
@@ -171,7 +168,11 @@ export class UsersService {
   async update(userId: string | undefined, id: string, dto: UpdateUserDto) {
     await this.auth.authorize(userId, 'users');
     if (!Object.values(dto).some((v) => v !== undefined))
-      throw new BadRequestException('Update body must not be empty.');
+      throw userError(
+        UserErrorCode.EMPTY_UPDATE,
+        'Update body must not be empty.',
+        400,
+      );
     let row: UserRow;
     try {
       row = await this.repository.update(id, dto);
@@ -180,12 +181,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
-        throw new ConflictException(
-          /tenant_id|users_one_active_admin_per_tenant/.test(target)
-            ? 'Tenant already has an ACTIVE ADMIN.'
-            : 'User email already exists.',
-        );
+        throw this.uniqueConflict(error);
       }
       if (error instanceof HttpException) throw error;
       // Prisma errors can include the write arguments (including password_hash).
@@ -212,12 +208,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
-        throw new ConflictException(
-          /tenant_id|users_one_active_admin_per_tenant/.test(target)
-            ? 'Tenant already has an ACTIVE ADMIN.'
-            : 'User email already exists.',
-        );
+        throw this.uniqueConflict(error);
       }
       if (error instanceof HttpException) throw error;
       // Prisma errors can include the write arguments (including password_hash).
@@ -244,12 +235,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
-        throw new ConflictException(
-          /tenant_id|users_one_active_admin_per_tenant/.test(target)
-            ? 'Tenant already has an ACTIVE ADMIN.'
-            : 'User email already exists.',
-        );
+        throw this.uniqueConflict(error);
       }
       if (error instanceof HttpException) throw error;
       // Prisma errors can include the write arguments (including password_hash).
@@ -298,7 +284,11 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       )
-        throw new ConflictException('Tenant already has an ACTIVE ADMIN.');
+        throw userError(
+          UserErrorCode.ACTIVE_ADMIN_ALREADY_EXISTS,
+          'Tenant already has an ACTIVE ADMIN.',
+          409,
+        );
       throw new InternalServerErrorException('Unable to restore users.');
     }
     for (const id of dto.ids) {
@@ -312,6 +302,21 @@ export class UsersService {
     }
     if (result.restoredCount > 0) await this.invalidateCache();
     return result;
+  }
+
+  private uniqueConflict(error: Prisma.PrismaClientKnownRequestError) {
+    const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
+    return /tenant_id|users_one_active_admin_per_tenant/.test(target)
+      ? userError(
+          UserErrorCode.ACTIVE_ADMIN_ALREADY_EXISTS,
+          'Tenant already has an ACTIVE ADMIN.',
+          409,
+        )
+      : userError(
+          UserErrorCode.EMAIL_ALREADY_EXISTS,
+          'User email already exists.',
+          409,
+        );
   }
 
   private async cacheVersion(): Promise<string> {
@@ -338,12 +343,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
-        throw new ConflictException(
-          /tenant_id|users_one_active_admin_per_tenant/.test(target)
-            ? 'Tenant already has an ACTIVE ADMIN.'
-            : 'User email already exists.',
-        );
+        throw this.uniqueConflict(error);
       }
       if (error instanceof HttpException) throw error;
       // Prisma errors can include the write arguments (including password_hash).
@@ -370,12 +370,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const target = JSON.stringify(error.meta?.target ?? error.meta ?? '');
-        throw new ConflictException(
-          /tenant_id|users_one_active_admin_per_tenant/.test(target)
-            ? 'Tenant already has an ACTIVE ADMIN.'
-            : 'User email already exists.',
-        );
+        throw this.uniqueConflict(error);
       }
       if (error instanceof HttpException) throw error;
       // Prisma errors can include the write arguments (including password_hash).

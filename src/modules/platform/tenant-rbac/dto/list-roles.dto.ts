@@ -4,15 +4,16 @@ import { IsString, Matches, MaxLength, ValidateIf } from 'class-validator';
 import { trim } from '../utils/role-transforms.js';
 
 export class ListRolesDto {
+  @ApiPropertyOptional({ example: 1, default: 1 })
+  @ValidateIf((_o, v) => v !== undefined)
+  @Matches(/^[1-9]\d*$/)
+  page?: string;
+
   @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
   @ValidateIf((_o, v) => v !== undefined)
   @Matches(/^(?:[1-9]|[1-9][0-9]|100)$/)
   limit?: string;
-  @ApiPropertyOptional({ maxLength: 2048 })
-  @ValidateIf((_o, v) => v !== undefined)
-  @IsString()
-  @MaxLength(2048)
-  cursor?: string;
+
   @ApiPropertyOptional({ maxLength: 150 })
   @ValidateIf((_o, v) => v !== undefined)
   @Transform(trim)

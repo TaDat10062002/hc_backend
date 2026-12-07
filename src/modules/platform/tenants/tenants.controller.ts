@@ -114,14 +114,26 @@ export class TenantsController {
   }
 
   @Get('active')
-  @ApiOperation({ summary: 'List ACTIVE tenants using a microsecond-precision cursor' })
-  @ApiOkResponse({
-    description: 'ACTIVE tenants only; package eligibility is checked by user write APIs. No total count.',
-    content: response('Active tenants retrieved successfully', { items: [tenantExample], nextCursor: null, hasMore: false }),
+  @ApiOperation({
+    summary: 'List ACTIVE tenants using a microsecond-precision cursor',
   })
-  @ApiBadRequestResponse({ description: 'Invalid cursor, unsupported query, or limit outside 1–100.' })
+  @ApiOkResponse({
+    description:
+      'ACTIVE tenants only; package eligibility is checked by user write APIs. No total count.',
+    content: response('Active tenants retrieved successfully', {
+      items: [tenantExample],
+      nextCursor: null,
+      hasMore: false,
+    }),
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid cursor, unsupported query, or limit outside 1–100.',
+  })
   @ResponseMessage('Active tenants retrieved successfully')
-  listActive(@Req() request: Request, @Query() query: ListActiveTenantsQueryDto) {
+  listActive(
+    @Req() request: Request,
+    @Query() query: ListActiveTenantsQueryDto,
+  ) {
     return this.tenants.listActive(request.session?.userId, query);
   }
 
@@ -214,7 +226,9 @@ export class TenantsController {
 
   @Delete(':id')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Soft-delete a tenant without removing its users or registration' })
+  @ApiOperation({
+    summary: 'Soft-delete a tenant without removing its users or registration',
+  })
   @ApiOkResponse({
     description: 'Tenant is DELETED.',
     content: response('Tenant deleted successfully', {

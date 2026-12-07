@@ -80,13 +80,19 @@ export class TenantRegistrationsController {
       registrationExample,
     ),
   })
-  @ApiBadRequestResponse({ description: 'Invalid UUID or missing/invalid started_at and ended_at.' })
+  @ApiBadRequestResponse({
+    description: 'Invalid UUID or missing/invalid started_at and ended_at.',
+  })
   @ApiNotFoundResponse({
     description: 'Registration or target package missing.',
   })
   @ApiConflictResponse({ description: 'Invalid source status or package.' })
   @ResponseMessage('Tenant registration package changed successfully')
-  upgrade(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpgradeTenantRegistrationDto) {
+  upgrade(
+    @Req() request: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpgradeTenantRegistrationDto,
+  ) {
     return this.registrations.changePackage(
       request.session?.userId,
       id,
@@ -241,7 +247,8 @@ export class TenantRegistrationsController {
   @ApiBadRequestResponse({ description: 'Invalid ID, timestamps, or body.' })
   @ApiNotFoundResponse({ description: 'Tenant registration not found.' })
   @ApiConflictResponse({
-    description: 'Registration already active, admin email already used, or tenant already has an ACTIVE ADMIN.',
+    description:
+      'Registration already active, admin email already used, or tenant already has an ACTIVE ADMIN.',
   })
   @ResponseMessage('Tenant registration activated successfully')
   activate(

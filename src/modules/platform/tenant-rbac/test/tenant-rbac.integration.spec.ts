@@ -7,6 +7,7 @@ import { PrismaService } from '../../../../infrastructure/database/prisma/prisma
 import { RedisService } from '../../../../infrastructure/redis/redis.service.js';
 import { TenantRbacModule } from '../tenant-rbac.module.js';
 import { TenantRbacRepository } from '../tenant-rbac.repository.js';
+import { TenantRbacService } from '../tenant-rbac.service.js';
 import { AuthRepository } from '../../../auth/auth.repository.js';
 import { AuthService } from '../../../auth/auth.service.js';
 import { TenantRegistrationsRepository } from '../../tenant-registrations/tenant-registrations.repository.js';
@@ -21,7 +22,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
   let app: INestApplication,
     db: PrismaClient,
     client: pg.Client,
-    repository: TenantRbacRepository,
+    rbac: TenantRbacService,
     auth: AuthRepository;
   const schema = `rbac_${randomUUID().replaceAll('-', '')}`;
   const t = randomUUID(),
@@ -112,7 +113,10 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
         { schema },
       ),
     });
-    repository = new TenantRbacRepository(db as PrismaService);
+    rbac = new TenantRbacService(
+      new TenantRbacRepository(db as PrismaService),
+      redis as unknown as RedisService,
+    );
     auth = new AuthRepository(db as PrismaService);
     const module = await Test.createTestingModule({
       imports: [TenantRbacModule],
@@ -165,7 +169,9 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       for (const operation of Object.values(methods)) {
         expect(operation?.security).toContainEqual({ 'helpcenter.sid': [] });
         expect(operation?.tags).toEqual([
-          path.includes('{tenant_id}') ? 'Superadmin - Tenant RBAC' : 'Admin - Tenant RBAC',
+          path.includes('{tenant_id}')
+            ? 'Superadmin - Tenant RBAC'
+            : 'Admin - Tenant RBAC',
         ]);
         const params = operation?.parameters ?? [];
         expect(params.some((p) => 'name' in p && p.name === 'tenant_id')).toBe(
@@ -261,12 +267,23 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       'limit=0',
       'limit=101',
       'limit=abc',
+      'page=0',
       'cursor=bad',
       'unknown=1',
     ])
       expect((await actor(api().get(`/api/v1/tenant/roles?${q}`))).status).toBe(
         400,
       );
+    for (const q of [
+      'limit=0',
+      'limit=101',
+      'cursor=bad',
+      'page=1',
+      'unknown=1',
+    ])
+      expect(
+        (await actor(api().get(`/api/v1/tenant/roles/cursor?${q}`))).status,
+      ).toBe(400);
     const role = (await create()).body.data.id;
     expect(
       (await actor(api().patch(`/api/v1/tenant/roles/${role}`)).send({}))
@@ -480,7 +497,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     do {
       const response = await actor(
         api()
-          .get('/api/v1/tenant/roles')
+          .get('/api/v1/tenant/roles/cursor')
           .query({
             search: 'PAGE_',
             limit: '2',
@@ -493,7 +510,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       if (!cursor) {
         const invalid = await actor(
           api()
-            .get('/api/v1/tenant/roles')
+            .get('/api/v1/tenant/roles/cursor')
             .query({ search: 'other', cursor: data.nextCursor }),
         );
         expect(invalid.status).toBe(400);
@@ -526,7 +543,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     expect(await db.users.count({ where: { id: plain, role_id: role } })).toBe(
       del.status === 200 ? 0 : 1,
     );
-    expect(repository).toBeDefined();
+    expect(rbac).toBeDefined();
   });
 
   it('uses changePackage for downgrade/re-upgrade and serializes snapshot edits', async () => {
@@ -593,10 +610,10 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
         })
       )?.ended_at,
     ).toEqual(period.endedAt);
-    const ctx = await repository.resolve(admin, false);
+    const ctx = await rbac.resolve(admin, false);
     const results = await Promise.allSettled([
       registrations.changePackage(registration, 'HC_FREE'),
-      repository.update(ctx, role, { permissionCodes: ['C'] }),
+      rbac.update(ctx, role, { permissionCodes: ['C'] }),
     ]);
     expect(results[0].status).toBe('fulfilled');
     expect((await auth.findIdentityById(editor))?.permissions).toEqual(
@@ -606,15 +623,11 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       results[1].status === 'fulfilled' ? 1 : 3,
     );
     const target = (await create(undefined, ['A'])).body.data.id;
-    const a = await repository.bulk(
-      ctx,
-      { role_id: role, user_ids: [plain] },
-      false,
-    );
-    expect(a.data.assignedCount).toBeDefined();
+    const a = await rbac.bulk(ctx, { role_id: role, user_ids: [plain] }, false);
+    expect(a.assignedCount).toBeDefined();
     const concurrent = await Promise.allSettled([
-      repository.bulk(ctx, { role_id: target, user_ids: [plain] }, false),
-      repository.bulk(ctx, { role_id: role, user_ids: [plain] }, true),
+      rbac.bulk(ctx, { role_id: target, user_ids: [plain] }, false),
+      rbac.bulk(ctx, { role_id: role, user_ids: [plain] }, true),
     ]);
     expect(concurrent[0].status).toBe('fulfilled');
     expect((await db.users.findUnique({ where: { id: plain } }))?.role_id).toBe(
@@ -625,7 +638,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       data: { tenant_id: otherTenant },
     });
     await expect(
-      repository.create(ctx, {
+      rbac.create(ctx, {
         code: 'STALE',
         name: 'Stale',
         permissionCodes: [],
@@ -636,7 +649,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
   });
 
   it('keeps snapshot source, checks metadata conflicts, and rolls back failed permission writes', async () => {
-    const ctx = await repository.resolve(admin, false);
+    const ctx = await rbac.resolve(admin, false);
     expect(
       (await actor(api().get('/api/v1/tenant/permissions'))).body.data.map(
         (p: { code: string }) => p.code,
@@ -650,40 +663,38 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
         )
       ).body.data,
     ).toEqual([]);
-    const first = await repository.create(ctx, {
+    const first = await rbac.create(ctx, {
       code: 'UNIQUE_TEST',
       name: 'First',
       permissionCodes: [],
     });
     await expect(
-      repository.create(ctx, {
+      rbac.create(ctx, {
         code: 'UNIQUE_TEST',
         name: 'Duplicate',
         permissionCodes: [],
       }),
     ).rejects.toThrow('already exists');
-    const otherCtx = await repository.resolve(superadmin, true, otherTenant);
-    await repository.create(otherCtx, {
+    const otherCtx = await rbac.resolve(superadmin, true, otherTenant);
+    await rbac.create(otherCtx, {
       code: 'UNIQUE_TEST',
       name: 'Other tenant',
       permissionCodes: [],
     });
-    const second = await repository.create(ctx, {
+    const second = await rbac.create(ctx, {
       code: 'SECOND_TEST',
       name: 'Second',
       permissionCodes: ['A'],
     });
     await expect(
-      repository.update(ctx, second.id, {
+      rbac.update(ctx, second.id, {
         code: first.code,
         name: 'Overwritten',
         permissionCodes: [],
       }),
     ).rejects.toThrow('already exists');
-    expect((await repository.findOne(ctx, second.id)).permissionCodes).toEqual([
-      'A',
-    ]);
-    await repository.update(ctx, second.id, {
+    expect((await rbac.findOne(ctx, second.id)).permissionCodes).toEqual(['A']);
+    await rbac.update(ctx, second.id, {
       code: second.code,
       description: null,
     });
@@ -694,7 +705,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     await client.query(`CREATE FUNCTION fail_permission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.code='FAIL' THEN RAISE EXCEPTION 'test write failure'; END IF; RETURN NEW; END $$;
       CREATE TRIGGER fail_permission BEFORE INSERT ON role_permissions FOR EACH ROW EXECUTE FUNCTION fail_permission();`);
     await expect(
-      repository.create(ctx, {
+      rbac.create(ctx, {
         code: 'ROLLBACK_CREATE',
         name: 'Fail',
         permissionCodes: ['FAIL'],
@@ -706,12 +717,12 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       }),
     ).toBe(0);
     await expect(
-      repository.update(ctx, second.id, {
+      rbac.update(ctx, second.id, {
         name: 'Fail',
         permissionCodes: ['FAIL'],
       }),
     ).rejects.toThrow();
-    expect(await repository.findOne(ctx, second.id)).toMatchObject({
+    expect(await rbac.findOne(ctx, second.id)).toMatchObject({
       name: 'Second',
       permissionCodes: ['A'],
     });
@@ -721,16 +732,14 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     await client.query(
       "DELETE FROM tenant_permissions WHERE permission_code='FAIL'",
     );
-    await repository.update(ctx, second.id, { permissionCodes: [] });
-    expect((await repository.findOne(ctx, second.id)).permissionCodes).toEqual(
-      [],
-    );
+    await rbac.update(ctx, second.id, { permissionCodes: [] });
+    expect((await rbac.findOne(ctx, second.id)).permissionCodes).toEqual([]);
     await db.users.update({
       where: { id: admin },
       data: { status: 'INACTIVE' },
     });
     await expect(
-      repository.create(ctx, {
+      rbac.create(ctx, {
         code: 'DISABLED_ACTOR',
         name: 'Disabled',
         permissionCodes: [],
@@ -780,15 +789,15 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     await client.query(
       `CREATE FUNCTION fail_delete_role() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.code='RENAMED_ROLE' THEN RAISE EXCEPTION 'test delete failure'; END IF; RETURN OLD; END $$; CREATE TRIGGER fail_delete_role BEFORE DELETE ON roles FOR EACH ROW EXECUTE FUNCTION fail_delete_role();`,
     );
-    const ctx = await repository.resolve(admin, false);
-    await expect(repository.deleteMany(ctx, [role, other])).rejects.toThrow();
+    const ctx = await rbac.resolve(admin, false);
+    await expect(rbac.deleteMany(ctx, [role, other])).rejects.toThrow();
     expect(await db.roles.count({ where: { id: { in: [role, other] } } })).toBe(
       2,
     );
     await client.query(
       'DROP TRIGGER fail_delete_role ON roles; DROP FUNCTION fail_delete_role()',
     );
-    expect(await repository.deleteMany(ctx, [role, other])).toEqual({
+    expect(await rbac.deleteMany(ctx, [role, other])).toEqual({
       deletedCount: 2,
     });
   });

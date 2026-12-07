@@ -1,12 +1,8 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
+import { UserErrorCode, userError } from './errors/users-errors.js';
 
 export const userSelect = {
   id: true,
@@ -75,9 +71,14 @@ export class UsersRepository {
         },
         select: { id: true, code: true },
       });
-      if (!role) throw new NotFoundException('Role not found.');
+      if (!role)
+        throw userError(UserErrorCode.ROLE_NOT_FOUND, 'Role not found.', 404);
       if (role.code === 'SUPERADMIN')
-        throw new BadRequestException('SUPERADMIN cannot be assigned to a tenant user.');
+        throw userError(
+          UserErrorCode.SUPERADMIN_NOT_ALLOWED,
+          'SUPERADMIN cannot be assigned to a tenant user.',
+          400,
+        );
       await this.checkActiveAdmin(tx, data.tenant_id, role.code, 'ACTIVE');
       return tx.users.create({
         data: {
@@ -99,7 +100,11 @@ export class UsersRepository {
       this.checkStatus(current, false);
       const targetId = data.tenant_id ?? current.tenant_id!;
       if (targetId.toLowerCase() !== current.tenant_id!.toLowerCase())
-        throw new ConflictException('User cannot change tenant.');
+        throw userError(
+          UserErrorCode.TENANT_CHANGE_NOT_ALLOWED,
+          'User cannot change tenant.',
+          409,
+        );
       const roleId =
         data.role === undefined
           ? undefined
@@ -221,7 +226,7 @@ export class UsersRepository {
     const where = { AND: [tenantUserScope, { id: { in: ids } }] };
     const initial = await tx.users.findMany({ where, select: userSelect });
     if (initial.length !== ids.length)
-      throw new NotFoundException('User not found.');
+      throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
     const tenantIds = [...new Set(initial.map((row) => row.tenant_id!))].sort();
     await this.lockTenants(tx, tenantIds);
     await tx.$queryRaw(
@@ -229,7 +234,7 @@ export class UsersRepository {
     );
     const current = await tx.users.findMany({ where, select: userSelect });
     if (current.length !== ids.length)
-      throw new NotFoundException('User not found.');
+      throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
     const initialTenants = new Map(
       initial.map((row) => [row.id, row.tenant_id]),
     );
@@ -276,7 +281,8 @@ export class UsersRepository {
       where: { AND: [tenantUserScope, { id }] },
       select: userSelect,
     });
-    if (!initial) throw new NotFoundException('User not found.');
+    if (!initial)
+      throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
     const tenantIds = [
       ...new Set([initial.tenant_id!, targetId ?? initial.tenant_id!]),
     ].sort();
@@ -286,31 +292,46 @@ export class UsersRepository {
       where: { AND: [tenantUserScope, { id }] },
       select: userSelect,
     });
-    if (!current) throw new NotFoundException('User not found.');
+    if (!current)
+      throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
     if (current.tenant_id !== initial.tenant_id) throw new StaleTenantLock();
     return current;
   }
 
   private checkStatus(user: UserRow, restore: boolean) {
     if (restore ? user.status !== 'DELETED' : user.status === 'DELETED')
-      throw new ConflictException('User status does not allow this operation.');
+      throw userError(
+        UserErrorCode.STATUS_NOT_ALLOWED,
+        'User status does not allow this operation.',
+        409,
+      );
   }
 
   private async checkAdmission(tx: Transaction, targetId: string) {
     const tenant = await tx.tenants.findUnique({
       where: { id: targetId },
     });
-    if (!tenant) throw new NotFoundException('Tenant not found.');
+    if (!tenant)
+      throw userError(UserErrorCode.TENANT_NOT_FOUND, 'Tenant not found.', 404);
     const registration = await tx.tenant_registrations.findUnique({
       where: { tenant_id: targetId },
     });
     if (tenant.status !== 'ACTIVE' || registration?.status !== 'ACTIVE')
-      throw new ConflictException('Tenant and registration must be ACTIVE.');
+      throw userError(
+        UserErrorCode.TENANT_NOT_ACTIVE,
+        'Tenant and registration must be ACTIVE.',
+        409,
+      );
     await tx.$queryRaw`SELECT "id" FROM "packages" WHERE "id" = ${registration.package_id}::uuid FOR SHARE`;
     const pkg = await tx.packages.findUnique({
       where: { id: registration.package_id },
     });
-    if (!pkg) throw new ConflictException('Tenant package is missing.');
+    if (!pkg)
+      throw userError(
+        UserErrorCode.TENANT_PACKAGE_MISSING,
+        'Tenant package is missing.',
+        409,
+      );
     const count = await tx.users.count({
       where: {
         tenant_id: targetId,
@@ -318,14 +339,23 @@ export class UsersRepository {
       },
     });
     if (count >= pkg.max_users)
-      throw new ConflictException('Tenant user limit reached.');
+      throw userError(
+        UserErrorCode.LIMIT_REACHED,
+        'Tenant user limit reached.',
+        409,
+      );
   }
 
   private async findRoleId(tx: Transaction, code: string) {
     const role = await tx.roles.findFirst({
       where: { code, tenant_id: null },
     });
-    if (!role) throw new ConflictException('Requested role is missing.');
+    if (!role)
+      throw userError(
+        UserErrorCode.REQUESTED_ROLE_MISSING,
+        'Requested role is missing.',
+        409,
+      );
     return role.id;
   }
 
@@ -347,7 +377,11 @@ export class UsersRepository {
       select: { id: true },
     });
     if (existing)
-      throw new ConflictException('Tenant already has an ACTIVE ADMIN.');
+      throw userError(
+        UserErrorCode.ACTIVE_ADMIN_ALREADY_EXISTS,
+        'Tenant already has an ACTIVE ADMIN.',
+        409,
+      );
   }
 
   private async transaction<T>(
@@ -363,13 +397,19 @@ export class UsersRepository {
             error.code === 'P2034')
         ) {
           if (attempt < 2) continue;
-          throw new ConflictException(
+          throw userError(
+            UserErrorCode.CONCURRENT_MODIFICATION,
             'User changed concurrently. Please retry.',
+            409,
           );
         }
         throw error;
       }
     }
-    throw new ConflictException('User changed concurrently. Please retry.');
+    throw userError(
+      UserErrorCode.CONCURRENT_MODIFICATION,
+      'User changed concurrently. Please retry.',
+      409,
+    );
   }
 }

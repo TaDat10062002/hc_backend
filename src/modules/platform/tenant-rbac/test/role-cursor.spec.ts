@@ -1,4 +1,4 @@
-﻿import { AuthService } from '../../../auth/auth.service.js';
+import { AuthService } from '../../../auth/auth.service.js';
 import type { AuthRepository } from '../../../auth/auth.repository.js';
 import type { RedisService } from '../../../../infrastructure/redis/redis.service.js';
 import { decodeRoleCursor, encodeRoleCursor } from '../utils/role-cursor.js';
@@ -9,18 +9,19 @@ import type { PrismaService } from '../../../../infrastructure/database/prisma/p
 describe('RBAC cursor and cache failures', () => {
   it('bounds serialization retries to three attempts', async () => {
     const db = {
-      $transaction: vi
-        .fn()
-        .mockRejectedValue(
-          new Prisma.PrismaClientKnownRequestError('Conflict', {
-            code: 'P2034',
-            clientVersion: 'test',
-          }),
-        ),
+      $transaction: vi.fn().mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Conflict', {
+          code: 'P2034',
+          clientVersion: 'test',
+        }),
+      ),
     };
-    const repo = new TenantRbacRepository(db as unknown as PrismaService);
+    const rbac = new TenantRbacService(
+      new TenantRbacRepository(db as unknown as PrismaService),
+      {} as RedisService,
+    );
     await expect(
-      repo.create(
+      rbac.create(
         { actorId: 'admin', platform: false, resolvedTenantId: 'tenant' },
         { code: 'TEST', name: 'Test', permissionCodes: [] },
       ),
@@ -74,7 +75,7 @@ describe('RBAC cursor and cache failures', () => {
   });
   it('continues invalidation after each Redis error following commit', async () => {
     const repo = {
-      bulk: vi.fn().mockResolvedValue({
+      transaction: vi.fn().mockResolvedValue({
         data: { assignedCount: 2 },
         affected: ['a', 'b'],
       }),

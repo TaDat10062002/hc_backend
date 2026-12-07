@@ -1,4 +1,7 @@
-﻿import { BadRequestException } from '@nestjs/common';
+﻿import {
+  TenantRbacErrorCode,
+  tenantRbacError,
+} from '../errors/tenant-rbac-errors.js';
 import { isUUID } from 'class-validator';
 export interface RoleCursor {
   v: 1;
@@ -36,6 +39,10 @@ export function decodeRoleCursor(
       throw new Error();
     return value;
   } catch {
-    throw new BadRequestException('Invalid role cursor.');
+    throw tenantRbacError(
+      TenantRbacErrorCode.INVALID_CURSOR,
+      'Invalid role cursor.',
+      400,
+    );
   }
 }
