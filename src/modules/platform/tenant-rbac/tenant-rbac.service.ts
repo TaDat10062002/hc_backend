@@ -57,13 +57,8 @@ export class TenantRbacService {
     return { actorId: actor.id, platform, resolvedTenantId };
   }
 
-  // User and role permissions are not offered in the role permission matrix.
-  async permissions(ctx: RbacContext) {
-    const { items } = await this.snapshot(ctx.resolvedTenantId);
-    const visible = items.filter(
-      (p) => !['user', 'role'].includes(p.groupCode),
-    );
-    return { items: visible, totalPermissions: visible.length };
+  permissions(ctx: RbacContext) {
+    return this.assignable(ctx.resolvedTenantId);
   }
 
   async list(ctx: RbacContext, query: ListQueryRolesDto) {
@@ -329,6 +324,18 @@ export class TenantRbacService {
     };
   }
 
+  // Tenant roles can never be given user or role permissions.
+  private isAssignable(groupCode: string) {
+    return !['user', 'role'].includes(groupCode);
+  }
+
+  private async assignable(tenantId: string) {
+    const items = (await this.snapshot(tenantId)).items.filter((p) =>
+      this.isAssignable(p.groupCode),
+    );
+    return { items, totalPermissions: items.length };
+  }
+
   private async role(tx: Tx, tenantId: string, id: string) {
     const role = await this.repository.findRole(tx, tenantId, id);
     if (!role)
@@ -359,6 +366,16 @@ export class TenantRbacService {
 
   private async validatePermissions(tx: Tx, tenantId: string, codes: string[]) {
     const tenantPermissions = (await this.snapshot(tenantId, tx)).items;
+    if (
+      tenantPermissions.some(
+        (p) => codes.includes(p.code) && !this.isAssignable(p.groupCode),
+      )
+    )
+      throw tenantRbacError(
+        TenantRbacErrorCode.PERMISSION_NOT_ASSIGNABLE,
+        'User and role permissions cannot be assigned.',
+        400,
+      );
     const allowed = new Set(tenantPermissions.map((p) => p.code));
     if (codes.some((c) => !allowed.has(c)))
       throw tenantRbacError(
