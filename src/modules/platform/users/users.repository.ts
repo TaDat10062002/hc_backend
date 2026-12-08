@@ -16,6 +16,7 @@ export const userSelect = {
   updated_at: true,
   role_id: true,
   roles: { select: { code: true } },
+  tenants: { select: { status: true } },
 } as const;
 
 export const tenantUserScope: Prisma.usersWhereInput = {

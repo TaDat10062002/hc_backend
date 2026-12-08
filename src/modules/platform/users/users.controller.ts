@@ -49,6 +49,7 @@ const user = {
   role: 'EDITOR',
   role_id: '55555555-5555-4555-8555-555555555555',
   status: 'ACTIVE',
+  tenantStatus: 'ACTIVE',
   createdAt: '2026-11-20T00:00:00Z',
   updatedAt: '2026-11-20T00:00:00Z',
 };

@@ -183,6 +183,10 @@ Sau khi email và mật khẩu đúng, hệ thống MUST xét trạng thái tena
 - **WHEN** user thuộc tenant `INACTIVE` hoặc `DELETED` đăng nhập, kể cả ADMIN
 - **THEN** đăng nhập bị từ chối
 
+#### Scenario: Thông báo tenant ngừng hoạt động
+- **WHEN** user thuộc tenant `INACTIVE` đăng nhập đúng email và mật khẩu
+- **THEN** hệ thống trả `401` với `code` là `AUTH_TENANT_INACTIVE`
+
 #### Scenario: SUPERADMIN
 - **WHEN** SUPERADMIN `ACTIVE` đăng nhập
 - **THEN** đăng nhập thành công

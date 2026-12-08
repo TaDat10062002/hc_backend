@@ -60,9 +60,13 @@ describe('RETAINED accounts and tenant status', () => {
     });
   });
 
-  it.each(['ACTIVE', 'INACTIVE', 'DELETED'])(
+  it.each([
+    ['ACTIVE', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    ['INACTIVE', 'AUTH_TENANT_INACTIVE'],
+    ['DELETED', 'AUTH_ACCOUNT_UNAVAILABLE'],
+  ])(
     'refuses login for a tenant that is %s without creating a session',
-    async (tenantStatus) => {
+    async (tenantStatus, code) => {
       repository.findIdentityById.mockResolvedValue({
         ...user,
         tenantStatus,
@@ -72,7 +76,7 @@ describe('RETAINED accounts and tenant status', () => {
       await expect(
         auth.login(user.email, 'correct-password', context),
       ).rejects.toMatchObject({
-        response: { code: 'AUTH_ACCOUNT_UNAVAILABLE' },
+        response: { code },
       });
       expect(context.session.regenerate).not.toHaveBeenCalled();
     },

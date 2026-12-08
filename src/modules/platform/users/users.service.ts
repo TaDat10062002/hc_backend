@@ -22,6 +22,40 @@ import { UserErrorCode, userError } from './errors/users-errors.js';
 const CACHE_VERSION_KEY = 'users:cache:version';
 const CACHE_TTL_SECONDS = 60 * 60;
 
+// Tenant EXCEEDED: user ACTIVE không phải ADMIN bị tạm khóa.
+function statusWhere(
+  status: ListUsersQueryDto['status'],
+): Prisma.usersWhereInput {
+  if (!status) return { status: { not: 'DELETED' } };
+  // Dùng AND để không đè lên OR của ô tìm kiếm.
+  if (status === 'LOCKED')
+    return {
+      status: 'ACTIVE',
+      AND: [
+        { tenants: { is: { status: 'EXCEEDED' } } },
+        {
+          OR: [
+            { roles: { is: null } },
+            { roles: { is: { code: { not: 'ADMIN' } } } },
+          ],
+        },
+      ],
+    };
+  if (status === 'ACTIVE')
+    return {
+      status: 'ACTIVE',
+      AND: [
+        {
+          OR: [
+            { tenants: { is: { status: { not: 'EXCEEDED' } } } },
+            { roles: { is: { code: 'ADMIN' } } },
+          ],
+        },
+      ],
+    };
+  return { status };
+}
+
 type UserDetail = ReturnType<UsersService['detail']>;
 type UserListResult = {
   items: UserDetail[];
@@ -53,6 +87,7 @@ export class UsersService {
       role: row.roles?.code ?? null,
       role_id: row.role_id,
       status: row.status,
+      tenantStatus: row.tenants?.status ?? null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -84,7 +119,7 @@ export class UsersService {
     const cached = await this.redis.client.get(key);
     if (cached) return JSON.parse(cached) as UserListResult;
     const where: Prisma.usersWhereInput = {
-      status: query.status ?? { not: 'DELETED' },
+      ...statusWhere(query.status),
       ...(query.tenant_id ? { tenant_id: query.tenant_id } : {}),
       ...(search
         ? {
@@ -272,10 +307,7 @@ export class UsersService {
     if (result.deletedCount > 0) await this.invalidateCache();
     return result;
   }
-  async retain(
-    scope: Exclude<UserScope, 'platform'>,
-    dto: RetainUsersDto,
-  ) {
+  async retain(scope: Exclude<UserScope, 'platform'>, dto: RetainUsersDto) {
     let result: { retainedCount: number };
     try {
       result = await this.repository.retain(scope, dto.user_ids);

@@ -20,10 +20,14 @@ export class ListUsersQueryDto {
   @IsString()
   search?: string;
 
-  @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE', 'DELETED', 'RETAINED'] })
+  @ApiPropertyOptional({
+    enum: ['ACTIVE', 'INACTIVE', 'DELETED', 'RETAINED', 'LOCKED'],
+    description:
+      'LOCKED: ACTIVE non-ADMIN users of an EXCEEDED tenant. ACTIVE leaves them out.',
+  })
   @IsOptional()
-  @IsIn(['ACTIVE', 'INACTIVE', 'DELETED', 'RETAINED'])
-  status?: 'ACTIVE' | 'INACTIVE' | 'DELETED' | 'RETAINED';
+  @IsIn(['ACTIVE', 'INACTIVE', 'DELETED', 'RETAINED', 'LOCKED'])
+  status?: 'ACTIVE' | 'INACTIVE' | 'DELETED' | 'RETAINED' | 'LOCKED';
 
   @ApiPropertyOptional({ format: 'uuid' })
   @Transform(({ value }: { value: unknown }) =>

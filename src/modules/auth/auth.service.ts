@@ -42,6 +42,8 @@ export class AuthService {
       if (!(error instanceof UnauthorizedException)) throw error;
       // The password is correct, so the account or tenant status refused it.
       const user = await this.repository.findIdentityById(userId);
+      if (user?.tenantStatus === 'INACTIVE')
+        throw authError(AuthErrorCode.TENANT_INACTIVE, 'Tenant is inactive');
       if (user?.tenantStatus === 'EXCEEDED')
         throw authError(
           AuthErrorCode.TENANT_LIMIT_EXCEEDED,
