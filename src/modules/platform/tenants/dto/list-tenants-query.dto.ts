@@ -12,10 +12,10 @@ export class ListTenantsQueryDto {
   @Matches(/^[1-9]\d*$/)
   limit?: string;
 
-  @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE', 'DELETED'] })
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE', 'DELETED', 'EXCEEDED'] })
   @IsOptional()
-  @IsIn(['ACTIVE', 'INACTIVE', 'DELETED'])
-  status?: 'ACTIVE' | 'INACTIVE' | 'DELETED';
+  @IsIn(['ACTIVE', 'INACTIVE', 'DELETED', 'EXCEEDED'])
+  status?: 'ACTIVE' | 'INACTIVE' | 'DELETED' | 'EXCEEDED';
 
   @ApiPropertyOptional({ example: 'acme' })
   @IsOptional()

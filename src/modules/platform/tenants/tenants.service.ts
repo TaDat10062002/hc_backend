@@ -202,12 +202,18 @@ export class TenantsService {
 
   async updateStatus(id: string, dto: UpdateTenantStatusDto) {
     try {
-      const row = await this.repository.setStatus(
-        id,
-        { not: 'DELETED' },
-        dto.status,
-      );
+      const row =
+        dto.status === 'ACTIVE'
+          ? await this.repository.activate(id)
+          : await this.repository.setStatus(
+              id,
+              { not: 'DELETED' },
+              dto.status,
+            );
       await this.invalidateCache();
+      // Bật tenant có thể đưa user RETAINED về ACTIVE.
+      if (dto.status === 'ACTIVE')
+        await this.redis.client.incr('users:cache:version');
       return this.detail(row);
     } catch (error) {
       if (this.isPrismaError(error, 'P2025')) {

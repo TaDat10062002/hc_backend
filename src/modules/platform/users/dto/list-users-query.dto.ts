@@ -20,10 +20,10 @@ export class ListUsersQueryDto {
   @IsString()
   search?: string;
 
-  @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE', 'DELETED'] })
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE', 'DELETED', 'RETAINED'] })
   @IsOptional()
-  @IsIn(['ACTIVE', 'INACTIVE', 'DELETED'])
-  status?: 'ACTIVE' | 'INACTIVE' | 'DELETED';
+  @IsIn(['ACTIVE', 'INACTIVE', 'DELETED', 'RETAINED'])
+  status?: 'ACTIVE' | 'INACTIVE' | 'DELETED' | 'RETAINED';
 
   @ApiPropertyOptional({ format: 'uuid' })
   @Transform(({ value }: { value: unknown }) =>

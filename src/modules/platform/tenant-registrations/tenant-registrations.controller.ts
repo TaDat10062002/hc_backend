@@ -110,9 +110,7 @@ export class TenantRegistrationsController {
   @ApiNotFoundResponse({
     description: 'Registration or target package missing.',
   })
-  @ApiConflictResponse({
-    description: 'Invalid source status/package or user limit exceeded.',
-  })
+  @ApiConflictResponse({ description: 'Invalid source status or package.' })
   @ResponseMessage('Tenant registration package changed successfully')
   downgrade(@Param('id', ParseUUIDPipe) id: string) {
     return this.registrations.changePackage(id, 'HC_FREE');

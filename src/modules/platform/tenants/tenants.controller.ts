@@ -117,11 +117,11 @@ export class TenantsController {
 
   @Get('active')
   @ApiOperation({
-    summary: 'List ACTIVE tenants using a microsecond-precision cursor',
+    summary: 'List ACTIVE and EXCEEDED tenants using a microsecond-precision cursor',
   })
   @ApiOkResponse({
     description:
-      'ACTIVE tenants only; package eligibility is checked by user write APIs. No total count.',
+      'ACTIVE and EXCEEDED tenants; package eligibility is checked by user write APIs. No total count.',
     content: response('Active tenants retrieved successfully', {
       items: [tenantExample],
       nextCursor: null,
@@ -179,7 +179,11 @@ export class TenantsController {
   }
 
   @Patch(':id/status')
-  @ApiOperation({ summary: 'Set a non-deleted tenant ACTIVE or INACTIVE' })
+  @ApiOperation({
+    summary: 'Set a non-deleted tenant ACTIVE or INACTIVE',
+    description:
+      'An EXCEEDED tenant cannot be set ACTIVE (409). Activating another tenant that is still over its package limit returns status EXCEEDED; otherwise RETAINED users become ACTIVE.',
+  })
   @ApiBody({ type: UpdateTenantStatusDto })
   @ApiOkResponse({
     description: 'Updated tenant.',
@@ -192,7 +196,9 @@ export class TenantsController {
     description: 'Only ACTIVE or INACTIVE status is accepted.',
   })
   @ApiNotFoundResponse({ description: 'Tenant not found.' })
-  @ApiConflictResponse({ description: 'Tenant is deleted.' })
+  @ApiConflictResponse({
+    description: 'Tenant is deleted, or is EXCEEDED and ACTIVE was requested.',
+  })
   @ResponseMessage('Tenant status updated successfully')
   updateStatus(
     @Param('id', ParseUUIDPipe) id: string,

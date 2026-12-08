@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import {
@@ -31,9 +32,9 @@ import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserPasswordDto } from './dto/user-password.dto.js';
 import { UserStatusDto } from './dto/user-status.dto.js';
 import { UsersService } from './users.service.js';
+import { RetainUsersDto } from './dto/retain-users.dto.js';
 import { CreateTenantUserDto } from './dto/create-tenant-user.dto.js';
 import { ListTenantUsersQueryDto } from './dto/list-tenant-users-query.dto.js';
-import type { UserScope } from './utils/user-scope.js';
 import type { Identity } from '../../auth/auth.service.js';
 import { CurrentIdentity } from '../../auth/decorators/current-identity.decorator.js';
 import { Roles } from '../../auth/decorators/roles.decorator.js';
@@ -234,7 +235,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Restore a DELETED user to ACTIVE',
     description:
-      'Retains tenant/role. Checks target eligibility, ACTIVE+INACTIVE capacity and unique ACTIVE ADMIN; all failures leave DELETED unchanged.',
+      'Retains tenant/role. Checks target eligibility, ACTIVE+INACTIVE+RETAINED capacity and unique ACTIVE ADMIN; all failures leave DELETED unchanged.',
   })
   @ApiOkResponse({ content: response(user) })
   @ResponseMessage('User restored successfully')
@@ -246,7 +247,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Set a tenant user password directly',
     description:
-      'Requires 10–128 characters, no old password. ACTIVE/INACTIVE only. Existing sessions are not revoked; the new password applies to subsequent sign-ins.',
+      'Requires 10–128 characters, no old password. Not for DELETED users. Existing sessions are not revoked; the new password applies to subsequent sign-ins.',
   })
   @ApiOkResponse({ content: response({ success: true }) })
   @ResponseMessage('User password updated successfully')
@@ -258,7 +259,7 @@ export class UsersController {
   }
 }
 
-const tenantScope = (identity: Identity): UserScope => ({
+const tenantScope = (identity: Identity) => ({
   // @Roles('ADMIN') guarantees a tenant.
   tenantId: identity.tenantId!,
   actorId: identity.id,
@@ -282,6 +283,21 @@ const tenantScope = (identity: Identity): UserScope => ({
 })
 export class TenantUsersController {
   constructor(private readonly users: UsersService) {}
+
+  @Put('retained')
+  @ApiOperation({
+    summary: 'Choose which users keep access while your tenant is EXCEEDED',
+    description:
+      'Replaces the whole selection; an empty array clears it. You always take one seat and stay ACTIVE. Returns 409 when the tenant is not EXCEEDED, a user is INACTIVE/DELETED or the package limit is exceeded, 404 for users outside your tenant. No partial write.',
+  })
+  @ApiOkResponse({ content: response({ retainedCount: 2 }) })
+  @ResponseMessage('Retained users updated successfully')
+  retain(
+    @CurrentIdentity() identity: Identity,
+    @Body() dto: RetainUsersDto,
+  ) {
+    return this.users.retain(tenantScope(identity), dto);
+  }
 
   @Get()
   @ApiOperation({

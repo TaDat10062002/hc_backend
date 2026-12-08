@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { EmailService } from '../../../infrastructure/email/email.service.js';
 import { AuthRepository } from '../auth.repository.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
+import { isUsableStatus } from '../utils/account-access.js';
 
 const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
@@ -38,7 +39,7 @@ export class PasswordResetService {
     );
     if (Number(count) > 3) return { success: true };
     const user = await this.repository.findByEmail(normalized);
-    if (!user || user.status !== 'ACTIVE') return { success: true };
+    if (!user || !isUsableStatus(user.status)) return { success: true };
 
     const token = randomBytes(32).toString('hex');
     const key = `auth:reset:token:${digest(token)}`;
@@ -69,7 +70,7 @@ export class PasswordResetService {
         'Invalid or expired reset link',
       );
     const user = await this.repository.findById(userId);
-    if (!user || user.id !== userId || user.status !== 'ACTIVE') {
+    if (!user || user.id !== userId || !isUsableStatus(user.status)) {
       throw authError(
         AuthErrorCode.INVALID_RESET_LINK,
         'Invalid or expired reset link',

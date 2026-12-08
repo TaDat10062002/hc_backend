@@ -12,6 +12,7 @@ import { BulkRestoreUsersDto } from './dto/bulk-restore-users.dto.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
 import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
+import { RetainUsersDto } from './dto/retain-users.dto.js';
 import { UserPasswordDto } from './dto/user-password.dto.js';
 import { UserStatusDto } from './dto/user-status.dto.js';
 import type { UserScope } from './utils/user-scope.js';
@@ -271,6 +272,22 @@ export class UsersService {
     if (result.deletedCount > 0) await this.invalidateCache();
     return result;
   }
+  async retain(
+    scope: Exclude<UserScope, 'platform'>,
+    dto: RetainUsersDto,
+  ) {
+    let result: { retainedCount: number };
+    try {
+      result = await this.repository.retain(scope, dto.user_ids);
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException('Unable to save users.');
+    }
+    // Identity caches expire on their own within 60 seconds.
+    await this.invalidateCache();
+    return result;
+  }
+
   async bulkRestore(scope: UserScope, dto: BulkRestoreUsersDto) {
     let result: { restoredCount: number };
     try {

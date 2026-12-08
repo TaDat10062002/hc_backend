@@ -132,6 +132,17 @@ describe('UsersRepository (mock transactions; no database)', () => {
     expect(userSelect).not.toHaveProperty('password_hash');
   });
 
+  it('counts RETAINED users towards the limit on create and restore', async () => {
+    await perform(repository, create);
+    current = { ...row(), status: 'DELETED' };
+    await perform(repository, { kind: 'restore' }, id);
+    expect(tx.users.count.mock.calls).toHaveLength(2);
+    for (const [args] of tx.users.count.mock.calls)
+      expect(args.where.status).toEqual({
+        in: ['ACTIVE', 'INACTIVE', 'RETAINED'],
+      });
+  });
+
   it('shares combined filters for items/count, with stable descending order and offset', async () => {
     tx.users.findMany.mockResolvedValue([row()]);
     const filter = { status: 'DELETED' as const, tenant_id: tenant };
@@ -232,12 +243,13 @@ describe('UsersRepository (mock transactions; no database)', () => {
     'missing',
     'INACTIVE',
     'DELETED',
+    'EXCEEDED',
     'no-registration',
     'PENDING',
     'no-package',
   ] as const)('rejects admission for %s target', async (state) => {
     if (state === 'missing') tx.tenants.findUnique.mockResolvedValue(null);
-    if (state === 'INACTIVE' || state === 'DELETED')
+    if (state === 'INACTIVE' || state === 'DELETED' || state === 'EXCEEDED')
       tx.tenants.findUnique.mockResolvedValue({ status: state });
     if (state === 'no-registration')
       tx.tenant_registrations.findUnique.mockResolvedValue(null);

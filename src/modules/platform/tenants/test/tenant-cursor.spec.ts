@@ -36,7 +36,7 @@ describe('Tenant cursor', () => {
     } as unknown as PrismaService);
     await repository.listActive(2, { v: 1, t: time, id });
     expect(query.mock.calls[0][0]).toEqual({
-      where: { status: 'ACTIVE' },
+      where: { status: { in: ['ACTIVE', 'EXCEEDED'] } },
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       cursor: { id },
       skip: 1,

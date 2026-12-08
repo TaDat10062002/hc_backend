@@ -91,6 +91,10 @@ export class TenantRegistrationsService {
     }
     const row = await this.repository.changePackage(id, code, period);
     await this.invalidateCache();
+    // Chuyển gói có thể đổi trạng thái tenant.
+    await this.redis.client.incr('tenants:cache:version');
+    // Nâng gói có thể đưa user RETAINED về ACTIVE.
+    await this.redis.client.incr('users:cache:version');
     return this.detail(row);
   }
 

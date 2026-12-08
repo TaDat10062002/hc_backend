@@ -29,23 +29,34 @@ Hệ thống MUST chỉ nâng đăng ký `ACTIVE` từ gói mã `HC_FREE` sang g
 - **THEN** API trả `409` và không thay đổi đăng ký hay quyền tenant
 
 ### Requirement: Điều kiện hạ gói
-Hệ thống MUST chỉ hạ đăng ký `ACTIVE` từ gói mã `HC_PRO` sang gói mã `HC_FREE` khi số user thuộc tenant có trạng thái `ACTIVE` hoặc `INACTIVE` không vượt `max_users` của gói `HC_FREE`. Không tính user `DELETED`. Đăng ký `PENDING` tiếp tục chỉnh sửa gói bằng luồng hiện có.
+Hệ thống MUST chỉ hạ đăng ký `ACTIVE` từ gói mã `HC_PRO` sang gói mã `HC_FREE`. Số user của tenant không phải điều kiện chặn hạ gói. Đăng ký `PENDING` tiếp tục chỉnh sửa gói bằng luồng hiện có.
 
 #### Scenario: Hạ hợp lệ
-- **WHEN** SUPERADMIN yêu cầu hạ đăng ký `ACTIVE` đang ở gói `HC_PRO`, gói `HC_FREE` tồn tại và số user được tính không vượt giới hạn của gói
+- **WHEN** SUPERADMIN yêu cầu hạ đăng ký `ACTIVE` đang ở gói `HC_PRO` và gói `HC_FREE` tồn tại
 - **THEN** gói của đăng ký trở thành `HC_FREE`, `started_at` là thời điểm hiện tại trên BE và `ended_at` là null; không cần body
-
-#### Scenario: Số user vượt giới hạn gói HC_FREE
-- **WHEN** số user `ACTIVE` và `INACTIVE` của tenant lớn hơn `max_users` của gói `HC_FREE`
-- **THEN** API trả `409`, thông báo cần xóa bớt user và giữ nguyên gói cùng quyền trong `tenant_permissions`
-
-#### Scenario: Số user bằng giới hạn gói HC_FREE
-- **WHEN** các điều kiện hạ gói khác thỏa mãn và số user được tính bằng `max_users` của gói `HC_FREE`
-- **THEN** hệ thống cho phép hạ gói
 
 #### Scenario: Không đủ điều kiện hạ
 - **WHEN** trạng thái khác `ACTIVE` hoặc gói hiện tại khác `HC_PRO`
 - **THEN** API trả `409` và không thay đổi đăng ký hay quyền tenant
+
+### Requirement: Đánh dấu tenant vượt giới hạn user
+Khi chuyển gói, hệ thống MUST đếm user của tenant có trạng thái `ACTIVE` hoặc `INACTIVE` (không tính `DELETED`) và so sánh với `max_users` của gói đích. Hệ thống MUST NOT xóa hay sửa user. Tenant đang `INACTIVE` hoặc `DELETED` MUST giữ nguyên trạng thái.
+
+#### Scenario: Hạ gói khi số user vượt giới hạn
+- **WHEN** tenant `ACTIVE` được hạ gói và số user được tính lớn hơn `max_users` của `HC_FREE`
+- **THEN** hạ gói thành công và trạng thái tenant trở thành `EXCEEDED`
+
+#### Scenario: Hạ gói khi số user trong giới hạn
+- **WHEN** tenant được hạ gói và số user được tính nhỏ hơn hoặc bằng `max_users` của `HC_FREE`
+- **THEN** hạ gói thành công và trạng thái tenant không đổi
+
+#### Scenario: Nâng gói đủ chỗ cho số user
+- **WHEN** tenant `EXCEEDED` được nâng gói và số user được tính không vượt `max_users` của `HC_PRO`
+- **THEN** trạng thái tenant trở thành `ACTIVE`
+
+#### Scenario: Nâng gói vẫn không đủ chỗ
+- **WHEN** tenant `EXCEEDED` được nâng gói nhưng số user được tính vẫn lớn hơn `max_users` của `HC_PRO`
+- **THEN** nâng gói thành công và tenant vẫn là `EXCEEDED`
 
 ### Requirement: Đồng bộ quyền khi chuyển gói
 Khi chuyển gói thành công, hệ thống MUST thay toàn bộ `tenant_permissions` của tenant bằng bản sao các quyền của gói đích gồm mã, tên, mô tả, nhóm và thứ tự hiển thị. Nếu gói đích không có quyền, tập quyền tenant MUST rỗng.
@@ -59,11 +70,11 @@ Khi chuyển gói thành công, hệ thống MUST thay toàn bộ `tenant_permis
 - **THEN** chuyển gói thành công và tenant không còn quyền nào trong `tenant_permissions`
 
 ### Requirement: Chuyển gói nguyên tử và giữ dữ liệu kích hoạt
-Việc đổi gói, ghi thời hạn và thay quyền MUST là một thao tác nguyên tử. Chuyển gói MUST giữ nguyên trạng thái, tài khoản ADMIN và luồng kích hoạt hiện có. Nâng Pro MUST lưu hai ngày hợp lệ từ body; hạ Free MUST đặt ngày bắt đầu hiện tại và ngày kết thúc null.
+Việc đổi gói, ghi thời hạn, thay quyền và đổi trạng thái tenant MUST là một thao tác nguyên tử. Chuyển gói MUST giữ nguyên trạng thái đăng ký, tài khoản ADMIN và luồng kích hoạt hiện có; trạng thái tenant chỉ đổi theo quy tắc vượt giới hạn user. Nâng Pro MUST lưu hai ngày hợp lệ từ body; hạ Free MUST đặt ngày bắt đầu hiện tại và ngày kết thúc null.
 
 #### Scenario: Lỗi trong khi ghi
 - **WHEN** bất kỳ bước ghi nào trong chuyển gói thất bại
-- **THEN** gói, thời hạn và quyền trước đó được giữ nguyên
+- **THEN** gói, thời hạn, quyền và trạng thái tenant trước đó được giữ nguyên
 
 #### Scenario: Các yêu cầu đồng thời
 - **WHEN** nhiều yêu cầu chuyển cùng một đăng ký đồng thời

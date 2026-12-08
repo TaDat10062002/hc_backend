@@ -25,7 +25,7 @@ describe('TenantRegistrationsRepository', () => {
     transaction.mockImplementation(async (queries: unknown) => queries);
   });
 
-  it('checks downgrade limits before replacing package permissions', async () => {
+  it('flags the tenant EXCEEDED only when a downgrade is over the user limit', async () => {
     const tx = {
       $queryRaw: vi.fn(),
       tenant_registrations: {
@@ -34,6 +34,7 @@ describe('TenantRegistrationsRepository', () => {
       },
       packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, max_users: 2, package_permissions: [] }) },
       users: { count: vi.fn() },
+      tenants: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
     };
     transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
@@ -41,17 +42,54 @@ describe('TenantRegistrationsRepository', () => {
       tx.users.count.mockResolvedValueOnce(total);
       await repository.changePackage(id, 'HC_FREE');
     }
-    expect(tx.users.count).toHaveBeenCalledWith({ where: { tenant_id: tenantId, status: { in: ['ACTIVE', 'INACTIVE'] } } });
+    expect(tx.users.count).toHaveBeenCalledWith({ where: { tenant_id: tenantId, status: { in: ['ACTIVE', 'INACTIVE', 'RETAINED'] } } });
     expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(2);
     expect(tx.tenant_permissions.createMany).not.toHaveBeenCalled();
     const downgradeData = tx.tenant_registrations.update.mock.calls[1][0].data;
     expect(downgradeData).toEqual({ package_id: packageId, started_at: expect.any(Date), ended_at: null, updated_at: expect.any(Date) });
     expect(downgradeData.started_at).toEqual(downgradeData.updated_at);
     expect(Math.abs(downgradeData.started_at.getTime() - Date.now())).toBeLessThan(1000);
+    expect(tx.tenants.updateMany).not.toHaveBeenCalled();
     tx.users.count.mockResolvedValueOnce(3);
-    await expect(repository.changePackage(id, 'HC_FREE')).rejects.toThrow('xóa bớt user');
-    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(2);
-    expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(2);
+    await repository.changePackage(id, 'HC_FREE');
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(3);
+    // Điều kiện status ACTIVE giữ nguyên tenant INACTIVE và DELETED.
+    expect(tx.tenants.updateMany).toHaveBeenCalledWith({
+      where: { id: tenantId, status: 'ACTIVE' },
+      data: { status: 'EXCEEDED', updated_at: expect.any(Date) },
+    });
+    tx.users.count.mockResolvedValueOnce(3);
+    tx.tenants.updateMany.mockRejectedValueOnce(new Error('flag failed'));
+    await expect(repository.changePackage(id, 'HC_FREE')).rejects.toThrow('flag failed');
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(3);
+  });
+
+  it('clears EXCEEDED on upgrade only when the users fit', async () => {
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: {
+        findUnique: vi.fn().mockResolvedValue({ id, status: 'ACTIVE', tenant_id: tenantId, packages: { code: 'HC_FREE' } }),
+        update: vi.fn().mockResolvedValue({ id }),
+      },
+      packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, max_users: 5, package_permissions: [] }) },
+      users: { count: vi.fn().mockResolvedValueOnce(6).mockResolvedValueOnce(5), updateMany: vi.fn() },
+      tenants: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
+    await repository.changePackage(id, 'HC_PRO', period);
+    expect(tx.tenants.updateMany).not.toHaveBeenCalled();
+    expect(tx.users.updateMany).not.toHaveBeenCalled();
+    tx.tenants.updateMany.mockResolvedValueOnce({ count: 1 });
+    await repository.changePackage(id, 'HC_PRO', period);
+    expect(tx.users.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { tenant_id: tenantId, status: 'RETAINED' },
+      data: { status: 'ACTIVE', updated_at: expect.any(Date) },
+    });
+    expect(tx.tenants.updateMany).toHaveBeenCalledWith({
+      where: { id: tenantId, status: 'EXCEEDED' },
+      data: { status: 'ACTIVE', updated_at: expect.any(Date) },
+    });
   });
 
   it('upgrades by replacing permissions and refuses missing or invalid registrations', async () => {
@@ -63,6 +101,8 @@ describe('TenantRegistrationsRepository', () => {
         update: vi.fn().mockResolvedValue({ id, package_id: packageId }),
       },
       packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, package_permissions: [{ system_permissions: permission }] }) },
+      users: { count: vi.fn().mockResolvedValue(0) },
+      tenants: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
     };
     transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
@@ -90,6 +130,8 @@ describe('TenantRegistrationsRepository', () => {
         update: vi.fn().mockImplementation(async () => { code = 'HC_PRO'; return { id }; }),
       },
       packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, package_permissions: [] }) },
+      users: { count: vi.fn().mockResolvedValue(0) },
+      tenants: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
     };
     transaction.mockImplementation(async (callback: unknown) => {

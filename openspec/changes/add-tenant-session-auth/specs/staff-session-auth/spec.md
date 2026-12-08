@@ -33,14 +33,14 @@ Hệ thống MUST xác định role của tài khoản từ liên kết `users.r
 - **THEN** `permissions` là object rỗng
 
 ### Requirement: Đăng nhập nhân sự
-Hệ thống MUST xác thực nhân sự bằng email và mật khẩu, và chỉ tạo session mới cho tài khoản đang hoạt động với thông tin đăng nhập hợp lệ.
+Hệ thống MUST xác thực nhân sự bằng email và mật khẩu, và chỉ tạo session mới cho tài khoản đủ điều kiện theo requirement "Xét tenant trước" và "Xét user sau" với thông tin đăng nhập hợp lệ. Trong đặc tả này, "tài khoản đang hoạt động" gồm user `ACTIVE` và `RETAINED`.
 
 #### Scenario: Đăng nhập thành công
-- **WHEN** tài khoản nhân sự đang hoạt động cung cấp thông tin đăng nhập hợp lệ
+- **WHEN** tài khoản nhân sự đủ điều kiện đăng nhập cung cấp thông tin đăng nhập hợp lệ
 - **THEN** hệ thống tạo session đã xác thực mới và trả về ID của session trong cookie HTTP-only
 
 #### Scenario: Thông tin đăng nhập không hợp lệ hoặc tài khoản không hoạt động
-- **WHEN** thông tin đăng nhập không hợp lệ hoặc tài khoản không hoạt động
+- **WHEN** thông tin đăng nhập không hợp lệ hoặc tài khoản không đủ điều kiện đăng nhập
 - **THEN** hệ thống từ chối đăng nhập mà không tạo session đã xác thực
 
 ### Requirement: Thời hạn session lưu trong Redis
@@ -89,7 +89,7 @@ Hệ thống MUST cung cấp danh tính hiện tại của nhân sự đã xác 
 #### Scenario: Hạ gói khi đang đăng nhập
 - **WHEN** gói của tenant bị hạ trong lúc danh tính người dùng còn trong cache
 - **THEN** `/me` được trả quyền cũ cho đến khi cache hết hạn (tối đa 60 giây), sau đó trả quyền theo gói mới
-- **AND** session được giữ nguyên, người dùng không phải đăng nhập lại
+- **AND** nếu tài khoản vẫn đủ điều kiện truy cập thì session được giữ nguyên, người dùng không phải đăng nhập lại
 
 #### Scenario: Đăng xuất vô hiệu hóa session
 - **WHEN** nhân sự đã xác thực đăng xuất
@@ -175,3 +175,44 @@ Lỗi nghiệp vụ auth MUST trả HTTP 401 kèm trường `code` để fronten
 #### Scenario: Sai mật khẩu hiện tại
 - **WHEN** người dùng đổi mật khẩu với mật khẩu hiện tại không đúng
 - **THEN** hệ thống trả 401 với `code` là `AUTH_INVALID_CURRENT_PASSWORD`
+
+### Requirement: Xét tenant trước
+Sau khi email và mật khẩu đúng, hệ thống MUST xét trạng thái tenant trước. Tài khoản không thuộc tenant (SUPERADMIN) bỏ qua bước này.
+
+#### Scenario: Tenant ngừng hoạt động hoặc đã xóa
+- **WHEN** user thuộc tenant `INACTIVE` hoặc `DELETED` đăng nhập, kể cả ADMIN
+- **THEN** đăng nhập bị từ chối
+
+#### Scenario: SUPERADMIN
+- **WHEN** SUPERADMIN `ACTIVE` đăng nhập
+- **THEN** đăng nhập thành công
+
+### Requirement: Xét user sau
+Tenant `ACTIVE` MUST chỉ cho user `ACTIVE` đăng nhập; user `RETAINED` MUST bị từ chối. Tenant `EXCEEDED` MUST chỉ cho ADMIN `ACTIVE` và user `RETAINED`. User `INACTIVE` hoặc `DELETED` MUST bị từ chối.
+
+#### Scenario: Tenant hoạt động
+- **WHEN** user `ACTIVE` của tenant `ACTIVE` đăng nhập
+- **THEN** đăng nhập thành công
+
+#### Scenario: RETAINED khi tenant hoạt động
+- **WHEN** user `RETAINED` của tenant `ACTIVE` đăng nhập
+- **THEN** đăng nhập bị từ chối
+
+#### Scenario: ADMIN và user được giữ lại
+- **WHEN** ADMIN `ACTIVE` hoặc user `RETAINED` của tenant `EXCEEDED` đăng nhập
+- **THEN** đăng nhập thành công
+
+#### Scenario: User không được chọn
+- **WHEN** user thường `ACTIVE` của tenant `EXCEEDED` đăng nhập
+- **THEN** đăng nhập bị từ chối
+
+#### Scenario: User không hoạt động
+- **WHEN** user `INACTIVE` hoặc `DELETED` đăng nhập
+- **THEN** đăng nhập bị từ chối
+
+### Requirement: Áp dụng cho session đang mở
+Session đang mở MUST tuân theo cùng luật và mất hiệu lực chậm nhất 60 giây sau khi tenant hoặc user không còn đủ điều kiện.
+
+#### Scenario: Tenant chuyển EXCEEDED
+- **WHEN** user thường chưa được giữ lại đang có session và quá 60 giây sau khi tenant thành `EXCEEDED`
+- **THEN** request tiếp theo trả `401`

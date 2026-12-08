@@ -11,6 +11,7 @@ Helpcenter quản lý danh mục bài viết cần xác thực tài khoản gắ
 - Lưu `userId`, `tenantId`, role và `permissions` của người dùng trong session Redis; `permissions` chỉ chứa mã quyền hiệu lực với giá trị `true`. `/me` dùng cache danh tính Redis 60 giây; khi cache thiếu thì đọc PostgreSQL và đồng bộ session.
 - Lấy role từ bảng `roles` qua `users.role_id`: role hệ thống `SUPERADMIN`, `ADMIN`, `EDITOR` hoặc role tùy chỉnh của tenant. `ADMIN` nhận toàn bộ quyền của tenant; role tùy chỉnh nhận `role_permissions` ∩ `tenant_permissions`.
 - Lỗi nghiệp vụ auth trả kèm mã lỗi `code`.
+- **BREAKING**: đăng nhập và session đang mở xét tenant trước, user sau. Tenant `INACTIVE` hoặc `DELETED` không ai vào được; tenant `ACTIVE` chỉ user `ACTIVE` vào được, `RETAINED` không được; tenant `EXCEEDED` chỉ ADMIN và user `RETAINED` vào được. `RETAINED` đổi mật khẩu, quên mật khẩu và sửa hồ sơ như `ACTIVE`. Trạng thái `RETAINED` và API chọn user thuộc change `add-tenant-user-management`.
 - Yêu cầu role `SUPERADMIN` phải được cấp rõ ràng; tenant ID thiếu hoặc null không được dùng để suy ra role này.
 - Để việc thực thi phân quyền, quản lý tenant, danh mục và bài viết cho các change sau. Tích hợp AI có thể được xem xét trong tương lai và không thuộc phạm vi change này.
 - Giữ nguyên các ràng buộc hiện có của cơ sở dữ liệu và chuẩn bị cách cấp role an toàn cho tài khoản hiện hữu mà không tự động nâng quyền.

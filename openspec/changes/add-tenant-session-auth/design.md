@@ -30,6 +30,9 @@
 9. **Đổi mật khẩu khi đã đăng nhập.** Lấy danh tính từ session hợp lệ, kiểm tra tài khoản tương ứng còn hoạt động và chỉ đổi mật khẩu của chính tài khoản đó, không tin ID do client cung cấp; xác minh mật khẩu hiện tại bằng Argon2 trước khi lưu mật khẩu mới đã băm. Sau khi đổi thành công, hủy session hiện tại trong Redis và xóa cookie để buộc đăng nhập lại; giữ các session khác. Mật khẩu mới dài từ 12 đến 128 ký tự cho cả đổi và đặt lại mật khẩu.
 10. **Kiểm tra danh tính tại `/api/v1/auth/me`.** Chỉ trả danh tính theo user ID của session; từ chối nếu session không hợp lệ. Khi đọc PostgreSQL, từ chối nếu không xác định được tài khoản, ID không khớp hoặc tài khoản không còn hoạt động.
 11. **Mã lỗi.** Lỗi nghiệp vụ auth dùng HTTP 401 kèm `code`, liệt kê trong `src/modules/auth/docs/ERROR_CODES.md`.
+12. **Một hàm kiểm tra truy cập** nhận trạng thái tenant, trạng thái user, role. `currentUser` dùng hàm này nên đăng nhập và session cùng luật. Identity đọc thêm `tenants.status`. "Tài khoản đang hoạt động" ở các mục trên gồm `ACTIVE` và `RETAINED`.
+13. **Mã lỗi khi bị từ chối theo trạng thái:** đăng nhập trả lỗi sai thông tin đăng nhập (chỉ kiểm tra sau khi mật khẩu đúng), session trả session không hợp lệ. Thông báo riêng theo lý do chưa làm.
+14. **Không xóa cache chủ động khi đổi trạng thái tenant:** session cũ hết hiệu lực khi cache identity hết hạn (tối đa 60 giây).
 
 ## Rủi ro / Đánh đổi
 
@@ -40,6 +43,7 @@
 - [Lưu lượng liên tục giữ session tồn tại vô thời hạn] → Ghi rõ ý nghĩa thời gian không hoạt động 7 ngày; thời hạn tối đa tuyệt đối cần một quyết định riêng.
 - [Schema hiện tại chỉ cho phép một tenant trên mỗi tài khoản] → Giữ giới hạn này hiện tại và thiết kế rõ thay đổi về thành viên trong tương lai, không tự suy ra quyền với tenant khác.
 - [Liên kết đặt lại bị lộ hoặc lạm dụng] → Dùng token ngẫu nhiên một lần, lưu bản băm có TTL, giới hạn yêu cầu và không ghi token vào log; cấu hình URL frontend đáng tin cậy.
+- [User của tenant `INACTIVE`/`DELETED` mất quyền truy cập ngay khi triển khai] → Thay đổi có chủ đích; rà dữ liệu trước khi triển khai.
 
 ## Kế hoạch migration
 

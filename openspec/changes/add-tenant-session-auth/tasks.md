@@ -41,3 +41,10 @@ Các mục dưới đây thay thế mô tả cũ ở 1.1, 2.3 và 2.5 khi có kh
 - [x] 5.3 Trả mã lỗi `code` cho lỗi nghiệp vụ auth và ghi tài liệu.
 - [x] 5.4 Cập nhật hồ sơ xóa cache danh tính và tăng phiên bản cache danh sách người dùng.
 - [ ] 5.5 Chạy kiểm thử module auth và tenant-rbac sau thay đổi phép giao quyền.
+
+## 6. Đăng nhập theo trạng thái tenant và user
+
+Cần enum `RETAINED` của change `add-tenant-user-management` (task 11.1).
+
+- [x] 6.1 Áp luật xét tenant rồi user cho đăng nhập và session; kiểm thử mọi scenario của "Xét tenant trước", "Xét user sau" và "Áp dụng cho session đang mở".
+- [x] 6.2 Cho `RETAINED` đổi mật khẩu, quên mật khẩu và sửa hồ sơ như `ACTIVE`; kiểm thử từng luồng.

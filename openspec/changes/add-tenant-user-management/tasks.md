@@ -75,3 +75,16 @@ Cần guard của change add-api-authorization.
 - [x] 10.6 Test cô lập tenant cho từng route (đơn và bulk, role_id tenant khác); cập nhật Swagger; chạy test, build và openspec validate --strict.
 - [x] 10.7 GET /tenant/users và /tenant/users/:id không trả tài khoản role ADMIN; test danh sách, total, tìm kiếm, chi tiết 404 và SUPERADMIN vẫn thấy.
 - [x] 10.8 Chặn ADMIN ghi lên tài khoản ADMIN khác (404, đơn và bulk); thao tác lên chính mình vẫn 409.
+
+## 11. Chọn user giữ lại khi tenant EXCEEDED
+
+Lưu ý: ghi chú không chạy test database ở đầu file áp dụng cho các mục 1–10; mục 11 có kiểm tra trên database.
+
+- [ ] 11.1 Thêm `RETAINED` vào `user_status` (schema, migration) và sinh lại client; kiểm tra `migrate status` sau khi áp dụng.
+- [x] 11.2 Cho lọc và trả `RETAINED` ở API user (DTO, Swagger); tính `RETAINED` vào mọi chỗ đếm giới hạn; kiểm thử đếm khi thêm, khôi phục user và khi chuyển gói.
+- [x] 11.3 Thêm `PUT /api/v1/tenant/users/retained` với DTO, mã lỗi, Swagger và tài liệu lỗi; kiểm thử mọi scenario chọn và từ chối, rollback.
+- [x] 11.4 Đưa `RETAINED` về `ACTIVE` khi nâng gói gỡ `EXCEEDED`; kiểm thử nâng đủ chỗ và không đủ chỗ.
+- [x] 11.5 Khi đổi trạng thái tenant sang `ACTIVE`, đếm giới hạn trong cùng transaction: vượt thì ghi `EXCEEDED`, không vượt thì đưa `RETAINED` về `ACTIVE`; làm mới cache; kiểm thử cả hai trường hợp, đường xóa rồi khôi phục và rollback.
+- [x] 11.6 Hiển thị và lọc `RETAINED` ở các danh sách user trên frontend, xử lý mã lỗi mới, không đổi logic gọi API và state; chạy build frontend.
+- [ ] 11.7 Chạy toàn bộ test và build backend; thử trên database việc hạ gói, chọn user, đăng nhập, nâng gói (cần task 6.1, 6.2 của `add-tenant-session-auth`).
+- [x] 11.8 Chặn API trạng thái tenant chuyển `EXCEEDED` sang `ACTIVE` (409), thêm mã lỗi, Swagger và tài liệu lỗi, frontend xử lý mã lỗi; kiểm thử không thay đổi tenant và user.

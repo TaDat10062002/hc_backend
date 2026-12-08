@@ -21,5 +21,7 @@ Response lỗi nghiệp vụ bổ sung `code` ở cấp cao nhất; giữ nguyê
 | `USER_EMAIL_ALREADY_EXISTS` | 409 | User email already exists. |
 | `USER_SELF_ACTION_NOT_ALLOWED` | 409 | ADMIN tự khóa, tự xóa hoặc tự đặt mật khẩu qua `/tenant/users`. |
 | `USER_ADMIN_ROLE_NOT_ALLOWED` | 400 | ADMIN tạo user với role ADMIN qua `/tenant/users`. |
+| `USER_TENANT_NOT_EXCEEDED` | 409 | Chọn user giữ lại khi tenant không `EXCEEDED`. |
+| `USER_RETAINED_LIMIT_EXCEEDED` | 409 | Số user chọn (cộng ADMIN) vượt giới hạn gói. |
 
 Lỗi xác thực, phân quyền, UUID và validation dùng cơ chế chung; lỗi hệ thống không dùng mã nghiệp vụ của module. Không thay đổi điều kiện nghiệp vụ, thứ tự kiểm tra hoặc giao dịch.

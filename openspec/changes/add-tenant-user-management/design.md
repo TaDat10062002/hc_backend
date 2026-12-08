@@ -8,7 +8,7 @@ Xem proposal.md về mục đích và hai spec trong specs/ về hợp đồng. 
 
 **Mục tiêu:** tách module platform/users theo controller/service/repository/DTO hiện có; đặt quyết định nghiệp vụ ở server; bảo vệ tính nguyên tử khi nhiều thao tác user hoặc đổi gói cùng diễn ra.
 
-**Ngoài phạm vi:** không đổi hành vi đăng nhập, session hoặc API của feature cũ; không thêm hệ thống quản lý role, tự tạo gói, gửi mật khẩu qua email, xóa cứng hay tính lại user cũ khi tenant mất ACTIVE. Chỉ các thay đổi được nêu ở đây thuộc change này.
+**Ngoài phạm vi (trừ mục 7 về `RETAINED`):** không đổi hành vi đăng nhập, session hoặc API của feature cũ; không thêm hệ thống quản lý role, tự tạo gói, gửi mật khẩu qua email, xóa cứng hay tính lại user cũ khi tenant mất ACTIVE. Chỉ các thay đổi được nêu ở đây thuộc change này.
 
 ## Quyết định
 
@@ -56,7 +56,7 @@ Dùng transaction cho từng thao tác ghi user. Với tenant liên quan, khóa 
 
 Khóa đăng ký dùng chung điểm tuần tự hóa với changePackage hiện có: sau khi có khóa mới đọc package_id và max_users, kiểm tra trạng thái tenant/đăng ký, đếm user và ghi. Đọc gói trong transaction; nếu cần khóa hàng packages thì lấy sau tenant/user theo thứ tự cố định. Cách này tốt hơn chỉ count trước transaction hoặc chỉ khóa user, vì hai request tạo user chưa có cùng hàng user để khóa. Khóa tenant khiến đổi status tenant phải chờ thao tác tiếp nhận hoàn tất. Không giữ khóa qua cuộc gọi Redis.
 
-Số user được tính là count tenant_id với status IN (ACTIVE, INACTIVE), không phụ thuộc role. Tạo/khôi phục tăng một suất. Đổi ACTIVE/INACTIVE không bị chặn chỉ vì đang quá hạn mức, bởi không tăng số lượng. Các điều kiện tenant ACTIVE/đăng ký ACTIVE chỉ áp dụng cho hai thao tác tiếp nhận đã chốt; không tự mở rộng sang đổi trạng thái user hiện có.
+Số user được tính là count tenant_id với status IN (ACTIVE, INACTIVE, RETAINED), không phụ thuộc role. Tạo/khôi phục tăng một suất. Đổi ACTIVE/INACTIVE không bị chặn chỉ vì đang quá hạn mức, bởi không tăng số lượng. Các điều kiện tenant ACTIVE/đăng ký ACTIVE chỉ áp dụng cho hai thao tác tiếp nhận đã chốt; không tự mở rộng sang đổi trạng thái user hiện có.
 
 Kiểm tra ADMIN ACTIVE khi tạo, kích hoạt và khôi phục. Khi POST /users nhận role_id trỏ đến ADMIN, vẫn thực hiện điều kiện tenant/đăng ký/gói, count ACTIVE+INACTIVE, kiểm tra ADMIN ACTIVE và ánh xạ xung đột về 409 như hiện tại; không bỏ qua kiểm tra vì client gửi UUID. Role tùy chỉnh không bị coi là ADMIN. Không cung cấp PATCH sửa tên, role hoặc tenant. Mọi lỗi rollback toàn bộ.
 
@@ -134,6 +134,17 @@ Các giới hạn riêng của ADMIN, kiểm tra ở service/repository dùng ch
 
 Điều kiện tiếp nhận, hạn mức và ADMIN ACTIVE duy nhất áp dụng cho ADMIN như với SUPERADMIN. SUPERADMIN gọi /tenant/users nhận 403; ADMIN gọi /users và /tenants/active nhận 403.
 
+### 7. Chọn user giữ lại khi tenant EXCEEDED
+
+- **Trạng thái `RETAINED`** trong `user_status`, theo yêu cầu. Phương án cột boolean bị loại.
+- **API** `PUT /api/v1/tenant/users/retained`, role `ADMIN`, body `{ user_ids }`. Dùng `PUT` vì thay toàn bộ lựa chọn. Trả `{ retainedCount }`. Một transaction: khóa đăng ký rồi tenant, kiểm tra, đưa `RETAINED` cũ về `ACTIVE`, đánh dấu danh sách mới; sau đó làm mới cache user.
+- **ADMIN giữ `ACTIVE`** vì ràng buộc mỗi tenant một ADMIN `ACTIVE` dựa trên trạng thái này.
+- **Khôi phục** nằm trong transaction nâng gói, chỉ khi tenant thực sự từ `EXCEEDED` về `ACTIVE`.
+- **Chặn `EXCEEDED` → `ACTIVE` bằng tay:** API trạng thái tenant trả `409`; không có đường đổi tay nào đưa tenant vượt giới hạn về `ACTIVE`.
+- **Bật bằng tay:** API trạng thái tenant khi nhận `ACTIVE` khóa đăng ký rồi tenant và đếm user. Vượt `max_users` thì ghi `EXCEEDED`, giữ nguyên user; không vượt thì ghi `ACTIVE` và đổi `RETAINED` về `ACTIVE`. Cùng một transaction, sau đó làm mới cache tenant và user. Không có đăng ký hoặc gói thì giữ hành vi hiện tại.
+- **Hạn mức gói:** người yêu cầu sẽ tự chặn việc sửa `max_users` của gói; không thuộc change này.
+- **Ngoài phạm vi:** bảng chọn user trên UI ADMIN; gói không giới hạn user; đổi `/tenants/active`; tự đặt cờ cho hạ gói do hết hạn.
+
 ## Rủi ro / Đánh đổi
 
 - [Dữ liệu cũ có nhiều ADMIN ACTIVE] → Kiểm tra trước migration, dừng và báo xung đột; không tự sửa dữ liệu nghiệp vụ.
@@ -142,6 +153,9 @@ Các giới hạn riêng của ADMIN, kiểm tra ở service/repository dùng ch
 - [Index predicate phụ thuộc UUID ADMIN] → Tra UUID tại migration và giữ role hiện có; nếu vận hành thay role phải cập nhật index cùng migration tương ứng.
 - [Cursor thời gian bị làm tròn] → Giữ độ chính xác microsecond trong payload và test các hàng khác nhau dưới một mili giây.
 - [Cache identity được ghi lại từ request cũ đang chạy] → Giữ giới hạn nhất quán cuối cùng tối đa TTL hiện tại; cơ chế phiên bản identity/thu hồi toàn session nằm ngoài change.
+- [Tenant `EXCEEDED` đã xóa bớt user vẫn không bật bằng tay được] → Theo yêu cầu; phải nâng gói.
+- [Đổi trạng thái user `RETAINED` sang `ACTIVE` khi tenant `EXCEEDED` làm user mất quyền vào] → Chấp nhận; ADMIN chọn lại.
+- [Tenant `EXCEEDED` đã xóa bớt user cho vừa gói, tắt rồi bật lại sẽ thành `ACTIVE`] → Chấp nhận vì không còn vượt giới hạn.
 
 ## Kế hoạch migration và triển khai
 
@@ -150,3 +164,5 @@ Các giới hạn riêng của ADMIN, kiểm tra ở service/repository dùng ch
 3. Triển khai backend users và cursor, cập nhật Swagger; xác minh API tenants/auth cũ giữ hợp đồng.
 4. Kiểm tra API với hơn 100 tenant ACTIVE, tenant thiếu gói và gói đã đầy.
 5. Rollback backend về bản trước nếu cần; dữ liệu user đã tạo/sửa không tự đảo ngược. Chỉ bỏ index mới bằng migration rollback có kiểm soát nếu thật sự cần, không xóa user hoặc role.
+
+Với `RETAINED`: áp dụng migration `ALTER TYPE user_status ADD VALUE 'RETAINED'` trước khi chạy mã mới. Khi rollback, đổi mọi user `RETAINED` về `ACTIVE`.

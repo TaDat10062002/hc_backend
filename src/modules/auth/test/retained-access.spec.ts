@@ -1,0 +1,131 @@
+import { hash } from 'argon2';
+import type { Session, SessionData } from 'express-session';
+import type { ConfigService } from '@nestjs/config';
+import type { EmailService } from '../../../infrastructure/email/email.service.js';
+import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
+import type { AuthRepository } from '../auth.repository.js';
+import { AuthService } from '../auth.service.js';
+import { PasswordResetService } from '../services/password-reset.service.js';
+
+describe('RETAINED accounts and tenant status', () => {
+  const repository = {
+    findByEmail: vi.fn(),
+    findById: vi.fn(),
+    findIdentityById: vi.fn(),
+    updateProfile: vi.fn().mockResolvedValue({ count: 1 }),
+    updatePassword: vi.fn().mockResolvedValue({ count: 1 }),
+  };
+  const client = {
+    del: vi.fn(),
+    incr: vi.fn(),
+    set: vi.fn(),
+    eval: vi.fn().mockResolvedValue(1),
+    getDel: vi.fn().mockResolvedValue('user-1'),
+  };
+  const redis = { client } as unknown as RedisService;
+  const auth = new AuthService(
+    repository as unknown as AuthRepository,
+    redis,
+  );
+  const send = vi.fn();
+  const reset = new PasswordResetService(
+    repository as unknown as AuthRepository,
+    redis,
+    { get: () => 'https://example.com' } as unknown as ConfigService,
+    { send } as unknown as EmailService,
+  );
+  const session = () =>
+    ({
+      userId: 'user-1',
+      destroy: (done: () => void) => done(),
+      regenerate: vi.fn(),
+    }) as unknown as Session & Partial<SessionData>;
+  let user: { id: string; email: string; status: string; password_hash: string };
+
+  beforeAll(async () => {
+    user = {
+      id: 'user-1',
+      email: 'user@example.com',
+      status: 'RETAINED',
+      password_hash: await hash('correct-password'),
+    };
+  });
+  beforeEach(() => {
+    repository.findByEmail.mockResolvedValue(user);
+    repository.findById.mockResolvedValue(user);
+    repository.findIdentityById.mockResolvedValue({
+      ...user,
+      tenantStatus: 'EXCEEDED',
+      role: null,
+    });
+  });
+
+  it.each(['ACTIVE', 'INACTIVE', 'DELETED'])(
+    'refuses login for a tenant that is %s without creating a session',
+    async (tenantStatus) => {
+      repository.findIdentityById.mockResolvedValue({
+        ...user,
+        tenantStatus,
+        role: null,
+      });
+      const context = { session: session() };
+      await expect(
+        auth.login(user.email, 'correct-password', context),
+      ).rejects.toMatchObject({
+        response: { code: 'AUTH_ACCOUNT_UNAVAILABLE' },
+      });
+      expect(context.session.regenerate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['INACTIVE', 'correct-password', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    ['INACTIVE', 'wrong-password', 'AUTH_INVALID_CREDENTIALS'],
+    ['ACTIVE', 'wrong-password', 'AUTH_INVALID_CREDENTIALS'],
+  ])('rejects a %s user using %s with %s', async (status, password, code) => {
+    repository.findByEmail.mockResolvedValue({ ...user, status });
+    await expect(
+      auth.authenticate(user.email, password),
+    ).rejects.toMatchObject({ response: { code } });
+  });
+
+  it('reports an exceeded tenant to a user who was not retained', async () => {
+    repository.findByEmail.mockResolvedValue({ ...user, status: 'ACTIVE' });
+    repository.findIdentityById.mockResolvedValue({
+      ...user,
+      status: 'ACTIVE',
+      tenantStatus: 'EXCEEDED',
+      role: null,
+    });
+    await expect(
+      auth.login(user.email, 'correct-password', { session: session() }),
+    ).rejects.toMatchObject({
+      response: { code: 'AUTH_TENANT_LIMIT_EXCEEDED' },
+    });
+  });
+
+  it('does not expose the tenant status in the identity', async () => {
+    await expect(auth.currentUser('user-1')).resolves.not.toHaveProperty(
+      'tenantStatus',
+    );
+  });
+
+  it('lets a RETAINED user change the password and the profile', async () => {
+    await auth.updatePassword(
+      { session: session() },
+      'correct-password',
+      'a-new-password',
+    );
+    await auth.updateProfile({ session: session() }, { name: 'New' });
+    expect(repository.updatePassword).toHaveBeenCalled();
+    expect(repository.updateProfile).toHaveBeenCalled();
+  });
+
+  it('lets a RETAINED user request and use a reset link', async () => {
+    await reset.request(user.email);
+    expect(send).toHaveBeenCalled();
+    await expect(reset.reset('token', 'a-new-password')).resolves.toEqual({
+      success: true,
+    });
+  });
+});

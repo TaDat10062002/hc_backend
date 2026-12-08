@@ -76,7 +76,7 @@ Tạo và khôi phục MUST chỉ được phép khi tenant đích tồn tại, 
 - **THEN** cả tạo và khôi phục bị từ chối, dữ liệu trước thao tác được giữ nguyên
 
 ### Requirement: Hạn mức user của tenant
-Tạo và khôi phục MUST kiểm tra số user sau thao tác không vượt max_users của gói hiện tại từ đăng ký tenant. Số lượng MUST gồm mọi user ACTIVE và INACTIVE của tenant, kể cả ADMIN, không tính DELETED. Vượt hạn mức MUST trả 409 với thông báo rõ lý do; không tự xóa hoặc vô hiệu hóa user.
+Tạo và khôi phục MUST kiểm tra số user sau thao tác không vượt max_users của gói hiện tại từ đăng ký tenant. Số lượng MUST gồm mọi user ACTIVE, INACTIVE và RETAINED của tenant, kể cả ADMIN, không tính DELETED. Vượt hạn mức MUST trả 409 với thông báo rõ lý do; không tự xóa hoặc vô hiệu hóa user.
 
 #### Scenario: Tenant vừa đủ hạn mức
 - **WHEN** tenant có 9 user được tính và max_users là 10
@@ -129,10 +129,10 @@ GET /api/v1/users MUST hỗ trợ page, limit, search theo tên hoặc email kh�
 - **THEN** API trả 400
 
 ### Requirement: Chỉ đổi tên user sau khi tạo
-PATCH /api/v1/users/:id MUST chỉ nhận name cho user ACTIVE hoặc INACTIVE, trim và không cho rỗng, cập nhật updated_at và dọn cache identity sau commit. SUPERADMIN MUST NOT đổi được role của user qua API này hoặc API khác; email, avatar_url, tenant_id và status cũng MUST NOT được sửa qua route này.
+PATCH /api/v1/users/:id MUST chỉ nhận name cho user chưa xóa, trim và không cho rỗng, cập nhật updated_at và dọn cache identity sau commit. SUPERADMIN MUST NOT đổi được role của user qua API này hoặc API khác; email, avatar_url, tenant_id và status cũng MUST NOT được sửa qua route này.
 
 #### Scenario: Đổi tên
-- **WHEN** SUPERADMIN gửi name hợp lệ cho user ACTIVE hoặc INACTIVE
+- **WHEN** SUPERADMIN gửi name hợp lệ cho user chưa xóa
 - **THEN** trả 200 với tên mới; role và tenant giữ nguyên
 
 #### Scenario: Gửi role
@@ -158,7 +158,7 @@ Sau khi tạo user, SUPERADMIN MUST NOT chuyển user sang tenant khác với b�
 PATCH /api/v1/users/:id/status MUST nhận ACTIVE hoặc INACTIVE cho user chưa xóa; DELETE /api/v1/users/:id MUST chuyển sang DELETED. Mọi thao tác thành công MUST cập nhật updated_at và giữ dữ liệu liên kết. User DELETED MUST không được sửa trạng thái qua route status; thao tác trên trạng thái không phù hợp MUST trả 409.
 
 #### Scenario: Xóa mềm
-- **WHEN** xóa user ACTIVE hoặc INACTIVE
+- **WHEN** xóa user chưa xóa
 - **THEN** user chuyển DELETED, không còn trong danh sách mặc định và không chiếm hạn mức
 
 #### Scenario: Kích hoạt ADMIN
@@ -169,7 +169,7 @@ PATCH /api/v1/users/:id/status MUST nhận ACTIVE hoặc INACTIVE cho user chưa
 POST /api/v1/users/bulk-delete MUST chỉ cho SUPERADMIN xóa mềm nguyên tử 1–100 tenant user qua body { "ids": [...] }, gồm các UUID không trùng nhau. API MUST tuân thủ validation, phạm vi, trạng thái, response và cache trong các kịch bản dưới đây; lỗi trước commit MUST không cập nhật một phần.
 
 #### Scenario: Xóa mềm thành công trong và giữa các tenant
-- **WHEN** SUPERADMIN gửi từ 1 đến 100 ID hợp lệ, không trùng nhau của user ACTIVE hoặc INACTIVE trong phạm vi, thuộc một hoặc nhiều tenant
+- **WHEN** SUPERADMIN gửi từ 1 đến 100 ID hợp lệ, không trùng nhau của user chưa xóa trong phạm vi, thuộc một hoặc nhiều tenant
 - **THEN** tất cả user, kể cả ADMIN, chuyển DELETED trong một transaction dựa trên trạng thái hiện hành, cập nhật updated_at, giữ dữ liệu liên kết, không còn chiếm hạn mức; không yêu cầu tenant/đăng ký ACTIVE hoặc còn suất; response trả 200 với envelope hiện có và data { "deletedCount": N }, N bằng số ID
 
 #### Scenario: Vượt giới hạn hoặc dữ liệu sai
@@ -215,11 +215,11 @@ POST /api/v1/users/bulk-restore MUST chỉ cho SUPERADMIN gửi body ids gồm 1
 - **THEN** trả 400 và không thay đổi dữ liệu; batch đúng 100 ID hợp lệ được chấp nhận
 
 #### Scenario: User thiếu hoặc sai trạng thái
-- **WHEN** có ID không tồn tại/ngoài phạm vi, hoặc mọi ID trong phạm vi nhưng có user ACTIVE/INACTIVE
+- **WHEN** có ID không tồn tại/ngoài phạm vi, hoặc mọi ID trong phạm vi nhưng có user chưa DELETED
 - **THEN** trả 404 cho thiếu/ngoài phạm vi trước kiểm tra trạng thái, hoặc 409 cho chưa DELETED; không khôi phục một phần
 
 #### Scenario: Batch vượt hạn mức hoặc xung đột ADMIN
-- **WHEN** tenant không đủ điều kiện tiếp nhận, tổng ACTIVE+INACTIVE sau batch vượt max_users, tenant có ADMIN ACTIVE khác hoặc batch có hai ADMIN DELETED cùng tenant
+- **WHEN** tenant không đủ điều kiện tiếp nhận, tổng ACTIVE+INACTIVE+RETAINED sau batch vượt max_users, tenant có ADMIN ACTIVE khác hoặc batch có hai ADMIN DELETED cùng tenant
 - **THEN** trả lỗi tương ứng quy tắc khôi phục đơn (404 cho thiếu tenant, 409 cho trạng thái/gói/hạn mức/ADMIN), rollback toàn bộ batch kể cả user đã được cập nhật trước đó
 
 #### Scenario: Lỗi ghi hoặc cache
@@ -227,11 +227,11 @@ POST /api/v1/users/bulk-restore MUST chỉ cho SUPERADMIN gửi body ids gồm 1
 - **THEN** lỗi transaction rollback cả batch và không dọn cache; lỗi Redis sau commit không làm API thất bại, tiếp tục dọn cache các user khác theo TTL 60 giây hiện có
 
 ### Requirement: Đặt lại mật khẩu hỗ trợ user
-PATCH /api/v1/users/:id/password MUST cho SUPERADMIN đặt newPassword dài 10–128 ký tự cho user ACTIVE hoặc INACTIVE mà không cần mật khẩu cũ. MUST chỉ lưu bản băm, cập nhật updated_at, không trả hoặc ghi log mật khẩu/bản băm. User DELETED MUST trả 409. Thao tác MUST không thay trạng thái, role hoặc tenant.
+PATCH /api/v1/users/:id/password MUST cho SUPERADMIN đặt newPassword dài 10–128 ký tự cho user chưa xóa mà không cần mật khẩu cũ. MUST chỉ lưu bản băm, cập nhật updated_at, không trả hoặc ghi log mật khẩu/bản băm. User DELETED MUST trả 409. Thao tác MUST không thay trạng thái, role hoặc tenant.
 
 #### Scenario: Đặt mật khẩu thành công
 - **WHEN** SUPERADMIN gửi mật khẩu hợp lệ cho user chưa xóa
-- **THEN** API trả 200 với success=true trong data; mật khẩu cũ không dùng được để đăng nhập và mật khẩu mới chỉ đăng nhập được khi user ACTIVE
+- **THEN** API trả 200 với success=true trong data; mật khẩu cũ không dùng được để đăng nhập và mật khẩu mới chỉ đăng nhập được khi user đủ điều kiện đăng nhập
 
 ### Requirement: Nhất quán khi thao tác đồng thời
 Các thao tác MUST không tạo hai ADMIN ACTIVE hoặc vượt suất do request đồng thời. Kiểm tra và ghi MUST là một thao tác nguyên tử dựa trên trạng thái hiện hành; thao tác thất bại MUST không cập nhật một phần. Thay đổi identity MUST làm mất hiệu lực cache identity cũ sau ghi thành công.

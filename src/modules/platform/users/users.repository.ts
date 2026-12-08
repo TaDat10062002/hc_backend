@@ -238,6 +238,62 @@ export class UsersRepository {
     });
   }
 
+  // Thay toàn bộ lựa chọn; ADMIN luôn chiếm một chỗ và giữ ACTIVE.
+  retain(scope: Exclude<UserScope, 'platform'>, userIds: string[]) {
+    const { tenantId, actorId } = scope;
+    const ids = [...new Set(userIds)].filter(
+      (id) => id !== actorId.toLowerCase(),
+    );
+    return this.transaction(async (tx) => {
+      await this.lockTenants(tx, [tenantId]);
+      const tenant = await tx.tenants.findUnique({ where: { id: tenantId } });
+      if (tenant?.status !== 'EXCEEDED')
+        throw userError(
+          UserErrorCode.TENANT_NOT_EXCEEDED,
+          'Tenant is not over its user limit.',
+          409,
+        );
+      const selected = await tx.users.findMany({
+        where: { AND: [scopeWhere(scope), { id: { in: ids } }] },
+        select: userSelect,
+      });
+      if (selected.length !== ids.length)
+        throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
+      if (selected.some((u) => u.status !== 'ACTIVE' && u.status !== 'RETAINED'))
+        throw userError(
+          UserErrorCode.STATUS_NOT_ALLOWED,
+          'User status does not allow this operation.',
+          409,
+        );
+      const registration = await tx.tenant_registrations.findUnique({
+        where: { tenant_id: tenantId },
+        include: { packages: { select: { max_users: true } } },
+      });
+      if (!registration)
+        throw userError(
+          UserErrorCode.TENANT_PACKAGE_MISSING,
+          'Tenant package is missing.',
+          409,
+        );
+      if (ids.length + 1 > registration.packages.max_users)
+        throw userError(
+          UserErrorCode.RETAINED_LIMIT_EXCEEDED,
+          'Selected users exceed the package limit.',
+          409,
+        );
+      const now = new Date();
+      await tx.users.updateMany({
+        where: { tenant_id: tenantId, status: 'RETAINED', id: { notIn: ids } },
+        data: { status: 'ACTIVE', updated_at: now },
+      });
+      await tx.users.updateMany({
+        where: { tenant_id: tenantId, status: 'ACTIVE', id: { in: ids } },
+        data: { status: 'RETAINED', updated_at: now },
+      });
+      return { retainedCount: ids.length };
+    });
+  }
+
   private async lockBulkUsers(
     tx: Transaction,
     scope: UserScope,
@@ -374,7 +430,7 @@ export class UsersRepository {
     const count = await tx.users.count({
       where: {
         tenant_id: targetId,
-        status: { in: ['ACTIVE', 'INACTIVE'] },
+        status: { in: ['ACTIVE', 'INACTIVE', 'RETAINED'] },
       },
     });
     if (count >= pkg.max_users)

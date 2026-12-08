@@ -9,7 +9,6 @@ Response lỗi nghiệp vụ bổ sung `code` ở cấp cao nhất; giữ nguyê
 | `TENANT_REGISTRATION_UPGRADE_DATES_REQUIRED` | 400 | started_at and ended_at are required for upgrade. |
 | `TENANT_REGISTRATION_PACKAGE_DATES_REQUIRED` | 400 | startedAt and endedAt are required for this package. |
 | `TENANT_REGISTRATION_PACKAGE_NOT_FOUND` | 400 hoặc 404 | Không tìm thấy gói khi cập nhật (400) hoặc chuyển gói (404). |
-| `TENANT_REGISTRATION_DOWNGRADE_USER_LIMIT` | 409 | Số user vượt giới hạn gói đích. |
 | `TENANT_REGISTRATION_INVALID_DATES` | 400 | started_at and ended_at are required; started_at must be before or equal to ended_at. |
 | `TENANT_REGISTRATION_ALREADY_EXISTS` | 409 | Tenant already has a registration. |
 | `TENANT_REGISTRATION_TENANT_OR_PACKAGE_NOT_FOUND` | 400 | Tenant or package not found. |

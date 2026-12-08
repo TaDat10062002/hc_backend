@@ -146,10 +146,12 @@ enum tenant_status {
   ACTIVE
   INACTIVE
   DELETED
+  EXCEEDED
 }
 
 enum user_status {
   ACTIVE
   INACTIVE
   DELETED
+  RETAINED
 }

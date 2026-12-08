@@ -4,7 +4,9 @@ Response lỗi nghiệp vụ auth giữ nguyên HTTP status và các trường h
 
 | Code | Ý nghĩa |
 | --- | --- |
-| `AUTH_INVALID_CREDENTIALS` | Thông tin đăng nhập không hợp lệ hoặc tài khoản không hoạt động. |
+| `AUTH_INVALID_CREDENTIALS` | Sai email hoặc mật khẩu. |
+| `AUTH_ACCOUNT_UNAVAILABLE` | Email và mật khẩu đúng nhưng tài khoản hoặc tenant không cho phép đăng nhập. |
+| `AUTH_TENANT_LIMIT_EXCEEDED` | Email và mật khẩu đúng nhưng tenant vượt giới hạn gói và tài khoản không nằm trong số được giữ lại. |
 | `AUTH_INVALID_CURRENT_PASSWORD` | Mật khẩu hiện tại không đúng khi đổi mật khẩu. |
 | `AUTH_INVALID_SESSION` | Phiên không hợp lệ hoặc tài khoản không còn hoạt động. |
 | `AUTH_SESSION_UNAVAILABLE` | Không thể truy cập phiên khi đăng nhập. |

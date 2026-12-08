@@ -5,6 +5,7 @@ import { hash, verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';
 import { RedisService } from '../../infrastructure/redis/redis.service.js';
+import { canAccess, isUsableStatus } from './utils/account-access.js';
 
 const IDENTITY_CACHE_TTL_SECONDS = 60;
 
@@ -13,6 +14,9 @@ interface SessionContext {
   // Set when identity was read from the database during this request.
   identityRefreshed?: boolean;
 }
+
+const accountUnavailable = () =>
+  authError(AuthErrorCode.ACCOUNT_UNAVAILABLE, 'Account is unavailable');
 
 export type Identity = Awaited<ReturnType<AuthService['currentUser']>>;
 
@@ -34,7 +38,17 @@ export class AuthService {
       );
     }
     const userId = await this.authenticate(email, password);
-    const identity = await this.currentUser(userId);
+    const identity = await this.currentUser(userId).catch(async (error) => {
+      if (!(error instanceof UnauthorizedException)) throw error;
+      // The password is correct, so the account or tenant status refused it.
+      const user = await this.repository.findIdentityById(userId);
+      if (user?.tenantStatus === 'EXCEEDED')
+        throw authError(
+          AuthErrorCode.TENANT_LIMIT_EXCEEDED,
+          'Tenant has exceeded its package limit',
+        );
+      throw accountUnavailable();
+    });
     await new Promise<void>((resolve, reject) => {
       session.regenerate((error) => (error ? reject(error) : resolve()));
     });
@@ -139,7 +153,7 @@ export class AuthService {
     if (!userId)
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     const user = await this.repository.findById(userId);
-    if (!user || user.id !== userId || user.status !== 'ACTIVE') {
+    if (!user || user.id !== userId || !isUsableStatus(user.status)) {
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     let valid = false;
@@ -166,7 +180,7 @@ export class AuthService {
 
   async authenticate(email: string, password: string): Promise<string> {
     const user = await this.repository.findByEmail(email);
-    if (!user || user.status !== 'ACTIVE') {
+    if (!user) {
       throw authError(AuthErrorCode.INVALID_CREDENTIALS, 'Invalid credentials');
     }
 
@@ -179,14 +193,21 @@ export class AuthService {
     if (!valid) {
       throw authError(AuthErrorCode.INVALID_CREDENTIALS, 'Invalid credentials');
     }
+    // Checked after the password so a wrong one never reveals the status.
+    if (!isUsableStatus(user.status)) throw accountUnavailable();
     return user.id;
   }
 
   async currentUser(userId: string) {
     const user = await this.repository.findIdentityById(userId);
-    if (!user || user.id !== userId || user.status !== 'ACTIVE') {
+    if (
+      !user ||
+      user.id !== userId ||
+      !canAccess(user.tenantStatus ?? null, user.status, user.role)
+    ) {
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
-    return user;
+    const { tenantStatus: _, ...identity } = user;
+    return identity;
   }
 }

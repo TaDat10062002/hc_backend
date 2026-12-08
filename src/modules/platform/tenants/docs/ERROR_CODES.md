@@ -10,5 +10,6 @@ Response lỗi nghiệp vụ bổ sung `code` ở cấp cao nhất; giữ nguyê
 | `TENANT_NOT_FOUND` | 404 | Tenant not found. |
 | `TENANT_STATUS_NOT_ALLOWED` | 409 | Tenant status does not allow this operation. |
 | `TENANT_INVALID_CURSOR` | 400 | Invalid tenant cursor. |
+| `TENANT_EXCEEDED_ACTIVATION_NOT_ALLOWED` | 409 | Đổi tay tenant `EXCEEDED` sang `ACTIVE`; phải nâng gói. |
 
 Lỗi xác thực, phân quyền, UUID và validation dùng cơ chế chung; lỗi hệ thống không dùng mã nghiệp vụ của module. Không thay đổi điều kiện nghiệp vụ, thứ tự kiểm tra hoặc giao dịch.

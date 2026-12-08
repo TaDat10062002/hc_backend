@@ -204,6 +204,22 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
     await call('delete', `/users/${oldAdmin}`, 'root').expect(200);
   });
 
+  it('lets only an ADMIN choose retained users and validates the body', async () => {
+    const put = (body: Row, actor = adminA) =>
+      request(app.getHttpServer())
+        .put('/tenant/users/retained')
+        .set('x-actor', actor)
+        .send(body);
+    await put({ user_ids: [] }, 'root').expect(403);
+    await put({}).expect(400);
+    await put({ user_ids: ['nope'] }).expect(400);
+    await put({ user_ids: [], tenant_id: tenantB }).expect(400);
+    // The harness tenant is not EXCEEDED.
+    const { body } = await put({ user_ids: [memberA] }).expect(409);
+    expect(body.code ?? body.message).toBeDefined();
+    expect(users.every((row) => row.status !== 'RETAINED')).toBe(true);
+  });
+
   it('never serves a cached platform read to a tenant admin', async () => {
     await call('get', `/users/${memberB}`, 'root').expect(200);
     await call('get', '/users', 'root').expect(200);

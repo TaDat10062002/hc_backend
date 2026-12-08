@@ -30,6 +30,7 @@ export class AuthRepository {
             tenant_id: true,
             tenants: {
               select: {
+                status: true,
                 tenant_permissions: { select: { permission_code: true } },
               },
             },
@@ -60,6 +61,7 @@ export class AuthRepository {
         return {
           ...identity,
           tenantId: identity.tenant_id,
+          tenantStatus: tenants?.status ?? null,
           role: roles?.code ?? null,
           permissions,
         };
@@ -73,7 +75,7 @@ export class AuthRepository {
     data: { name?: string; avatar_url?: string | null },
   ) {
     return this.prisma.users.updateMany({
-      where: { id: userId, status: 'ACTIVE' },
+      where: { id: userId, status: { in: ['ACTIVE', 'RETAINED'] } },
       data,
     });
   }
@@ -84,7 +86,11 @@ export class AuthRepository {
 
   updatePassword(userId: string, oldHash: string, passwordHash: string) {
     return this.prisma.users.updateMany({
-      where: { id: userId, status: 'ACTIVE', password_hash: oldHash },
+      where: {
+        id: userId,
+        status: { in: ['ACTIVE', 'RETAINED'] },
+        password_hash: oldHash,
+      },
       data: { password_hash: passwordHash },
     });
   }

@@ -72,20 +72,6 @@ export class TenantRegistrationsRepository {
           'started_at and ended_at are required for upgrade.',
           400,
         );
-      if (code === 'HC_FREE') {
-        const count = await tx.users.count({
-          where: {
-            tenant_id: row.tenant_id,
-            status: { in: ['ACTIVE', 'INACTIVE'] },
-          },
-        });
-        if (count > target.max_users)
-          throw tenantRegistrationError(
-            TenantRegistrationErrorCode.DOWNGRADE_USER_LIMIT,
-            `Tenant có ${count} user, vượt giới hạn ${target.max_users} của gói HC_FREE. Hãy xóa bớt user trước khi hạ gói.`,
-            409,
-          );
-      }
       await tx.tenant_permissions.deleteMany({
         where: { tenant_id: row.tenant_id },
       });
@@ -102,6 +88,33 @@ export class TenantRegistrationsRepository {
       if (permissions.length)
         await tx.tenant_permissions.createMany({ data: permissions });
       const now = new Date();
+      // Cùng thứ tự khóa với các thao tác user: đăng ký trước, tenant sau.
+      await tx.$queryRaw`SELECT "id" FROM "tenants" WHERE "id" = ${row.tenant_id}::uuid FOR UPDATE`;
+      const userCount = await tx.users.count({
+        where: {
+          tenant_id: row.tenant_id,
+          status: { in: ['ACTIVE', 'INACTIVE', 'RETAINED'] },
+        },
+      });
+      const exceeded = userCount > target.max_users;
+      // Chỉ hạ gói mới đặt cờ, chỉ nâng gói mới gỡ cờ.
+      if (exceeded === (code === 'HC_FREE')) {
+        const changed = await tx.tenants.updateMany({
+          where: {
+            id: row.tenant_id,
+            status: exceeded ? 'ACTIVE' : 'EXCEEDED',
+          },
+          data: {
+            status: exceeded ? 'EXCEEDED' : 'ACTIVE',
+            updated_at: now,
+          },
+        });
+        if (!exceeded && changed.count > 0)
+          await tx.users.updateMany({
+            where: { tenant_id: row.tenant_id, status: 'RETAINED' },
+            data: { status: 'ACTIVE', updated_at: now },
+          });
+      }
       return tx.tenant_registrations.update({
         where: { id },
         data: {
