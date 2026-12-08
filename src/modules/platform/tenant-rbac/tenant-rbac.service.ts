@@ -57,8 +57,13 @@ export class TenantRbacService {
     return { actorId: actor.id, platform, resolvedTenantId };
   }
 
-  permissions(ctx: RbacContext) {
-    return this.snapshot(ctx.resolvedTenantId);
+  // User and role permissions are not offered in the role permission matrix.
+  async permissions(ctx: RbacContext) {
+    const { items } = await this.snapshot(ctx.resolvedTenantId);
+    const visible = items.filter(
+      (p) => !['user', 'role'].includes(p.groupCode),
+    );
+    return { items: visible, totalPermissions: visible.length };
   }
 
   async list(ctx: RbacContext, query: ListQueryRolesDto) {

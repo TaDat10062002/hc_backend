@@ -45,6 +45,14 @@ function tabScript(activePath: string): string {
   }).observe(document.body, { childList: true, subtree: true });`;
 }
 
+// Thứ tự nhóm: Authentication, RBAC, rồi các nhóm còn lại theo bảng chữ cái.
+// Hàm được chuyển thành chuỗi để chạy trên trình duyệt nên không dùng biến bên ngoài.
+function sortTags(a: string, b: string): number {
+  const rank = (tag: string) =>
+    tag === 'Authentication' ? 0 : tag.endsWith('RBAC') ? 1 : 2;
+  return rank(a) - rank(b) || a.localeCompare(b);
+}
+
 function filterByTags(
   document: OpenAPIObject,
   tagPrefixes: string[],
@@ -87,7 +95,7 @@ export function setupSwagger(app: INestApplication) {
         customCss: TAB_CSS,
         customJsStr: tabScript(path),
         // Ẩn mục Schemas vì nó liệt kê DTO của cả hai vai trò.
-        swaggerOptions: { tagsSorter: 'alpha', defaultModelsExpandDepth: -1 },
+        swaggerOptions: { tagsSorter: sortTags, defaultModelsExpandDepth: -1 },
       },
     );
   }
