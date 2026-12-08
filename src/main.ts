@@ -1,10 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module.js';
-import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, Logger, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { setupSwagger } from './common/swagger/setup-swagger.js';
 import { SessionService } from './modules/auth/services/session.service.js';
 
 async function bootstrap() {
@@ -13,21 +13,10 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
   const configService = app.get(ConfigService);
 
-  if (configService.get<string>('NODE_ENV') === 'development') {
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle('Helpcenter API')
-      .setDescription('Tài liệu API cho backend Helpcenter.')
-      .setVersion('1.0')
-      .addCookieAuth('helpcenter.sid')
-      .build();
-    const swaggerDocument = () =>
-      SwaggerModule.createDocument(app, swaggerConfig);
-    SwaggerModule.setup('docs', app, swaggerDocument, {
-      useGlobalPrefix: true,
-      customSiteTitle: 'Helpcenter API Docs',
-      swaggerOptions: { tagsSorter: 'alpha' },
-    });
-  }
+  const swaggerPages =
+    configService.get<string>('NODE_ENV') === 'development'
+      ? setupSwagger(app)
+      : [];
 
   const sessionService = app.get(SessionService);
 
@@ -81,6 +70,11 @@ async function bootstrap() {
     }),
   );
 
-  await app.listen(configService.get<number>('PORT') ?? 3000);
+  const port = configService.get<number>('PORT') ?? 3000;
+  await app.listen(port);
+
+  for (const { name, path } of swaggerPages) {
+    Logger.log(`Swagger ${name}: http://localhost:${port}${path}`, 'Bootstrap');
+  }
 }
 await bootstrap();
