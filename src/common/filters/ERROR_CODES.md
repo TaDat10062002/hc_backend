@@ -11,4 +11,4 @@ Bộ lọc lỗi trả `code` ở cấp cao nhất trong response. Với lỗi 4
 | 429 | `TOO_MANY_REQUESTS` |
 | 500–599 | `INTERNAL_SERVER_ERROR` |
 
-Lỗi có mã chung dùng thông báo thân thiện tiếng Việt tương ứng. Lỗi validation vẫn giữ chi tiết trường trong `data.errors`. Lỗi 5xx luôn dùng mã và thông báo chung, không trả mã hoặc chi tiết nội bộ. Các status khác chưa có mã chung vẫn giữ hành vi hiện tại.
+Lỗi có mã chung dùng thông báo thân thiện tiếng Việt tương ứng. Lỗi validation vẫn giữ chi tiết trường trong `data.errors`. Lỗi 5xx luôn dùng mã và thông báo chung, không trả mã hoặc chi tiết nội bộ (ngoại lệ duy nhất: `AUTHZ_IDENTITY_UNAVAILABLE` của 503). Các status khác chưa có mã chung vẫn giữ hành vi hiện tại.

@@ -37,6 +37,8 @@ import { ListRolesCursorDto } from './dto/list-roles-cursor.dto.js';
 import { ListQueryRolesDto } from './dto/list-roles-query.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { TenantRbacService } from './tenant-rbac.service.js';
+import { Roles } from '../../auth/decorators/roles.decorator.js';
+import { ApiAuthorizationResponses } from '../../auth/decorators/api-authorization-responses.decorator.js';
 
 const roleExample = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -265,6 +267,8 @@ const pipe = new ValidationPipe({
 });
 
 @Controller('tenant')
+@Roles('ADMIN')
+@ApiAuthorizationResponses()
 @ApiTags('Admin - Tenant RBAC')
 @ApiCookieAuth('helpcenter.sid')
 @UsePipes(pipe)
@@ -289,6 +293,8 @@ export class TenantRbacController extends createRbacRoutes(false) {
 }
 
 @Controller('tenants/:tenant_id')
+@Roles('SUPERADMIN')
+@ApiAuthorizationResponses()
 @ApiTags('Superadmin - Tenant RBAC')
 @ApiCookieAuth('helpcenter.sid')
 @UsePipes(pipe)

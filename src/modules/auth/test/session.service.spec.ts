@@ -17,7 +17,10 @@ describe('rolling sessions', () => {
         for (const key of keys) sessions.delete(key);
       }),
     };
-    const config = { get: (key: string) => key === 'SESSION_SECRET' ? 'test-secret' : undefined };
+    const config = {
+      get: (key: string) =>
+        key === 'SESSION_SECRET' ? 'test-secret' : undefined,
+    };
     const service = new SessionService(
       config as ConfigService,
       { client } as unknown as RedisService,
@@ -32,7 +35,9 @@ describe('rolling sessions', () => {
       res.sendStatus(req.session.userId ? 200 : 401);
     });
     app.post('/logout', (req, res, next) => {
-      req.session.destroy((error) => error ? next(error) : res.sendStatus(200));
+      req.session.destroy((error) =>
+        error ? next(error) : res.sendStatus(200),
+      );
     });
 
     const agent = request.agent(app);
@@ -43,8 +48,13 @@ describe('rolling sessions', () => {
       const cookie = String(response.headers['set-cookie']);
       const expires = /Expires=([^;]+)/i.exec(cookie)?.[1];
       expect(expires).toBeDefined();
-      expect(new Date(expires!).getTime() - Date.now()).toBeGreaterThan(604_790_000);
-      expect(client.expire).toHaveBeenLastCalledWith(sessionKey, expect.any(Number));
+      expect(new Date(expires!).getTime() - Date.now()).toBeGreaterThan(
+        604_790_000,
+      );
+      expect(client.expire).toHaveBeenLastCalledWith(
+        sessionKey,
+        expect.any(Number),
+      );
       expect(client.expire.mock.lastCall?.[1]).toBeGreaterThan(604790);
       expect(client.expire.mock.lastCall?.[1]).toBeLessThanOrEqual(604800);
     }

@@ -10,6 +10,8 @@ import { SystemPermissionsController } from '../system-permissions.controller.js
 import { SystemPermissionsService } from '../system-permissions.service.js';
 import { SystemPermissionsRepository } from '../system-permissions.repository.js';
 
+import { authorizationFromUserRow } from '../../../auth/test/authorization-test.providers.js';
+
 describe('GET /api/v1/system-permissions', () => {
   let app: INestApplication;
   const findMany = vi.fn();
@@ -24,6 +26,7 @@ describe('GET /api/v1/system-permissions', () => {
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
         SystemPermissionsService,
         SystemPermissionsRepository,
+        ...authorizationFromUserRow(findUnique),
         {
           provide: PrismaService,
           useValue: {
@@ -109,19 +112,19 @@ describe('GET /api/v1/system-permissions', () => {
 
   it('allows only an active SUPERADMIN session', async () => {
     const missingSession = await request(app.getHttpServer()).get('/api/v1/system-permissions').expect(401);
-    expect(missingSession.body.message).toBe('Sign in to view the system permission catalog.');
+    expect(missingSession.body.message).toBe('Session is invalid');
     findUnique.mockResolvedValueOnce(null);
     const missingUser = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(401);
-    expect(missingUser.body.message).toBe('Your session is no longer valid. Please sign in again.');
+    expect(missingUser.body.message).toBe('Session is invalid');
     findUnique.mockResolvedValueOnce({ status: 'INACTIVE', roles: { code: 'SUPERADMIN' } });
     const inactiveUser = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(401);
-    expect(inactiveUser.body.message).toBe('Your account is inactive. Please contact an administrator.');
+    expect(inactiveUser.body.message).toBe('Session is invalid');
     findUnique.mockResolvedValueOnce({ status: 'ACTIVE', roles: null });
     const noRole = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(403);
-    expect(noRole.body.message).toBe('Only SUPERADMIN accounts can view the system permission catalog.');
+    expect(noRole.body.message).toBe('You do not have the role required for this action');
     findUnique.mockResolvedValueOnce({ status: 'ACTIVE', roles: { code: 'ADMIN' } });
     const otherRole = await request(app.getHttpServer()).get('/api/v1/system-permissions').set('x-test-session', '1').expect(403);
-    expect(otherRole.body.message).toBe('Only SUPERADMIN accounts can view the system permission catalog.');
+    expect(otherRole.body.message).toBe('You do not have the role required for this action');
     expect(findMany).not.toHaveBeenCalled();
     expect(get).not.toHaveBeenCalled();
   });

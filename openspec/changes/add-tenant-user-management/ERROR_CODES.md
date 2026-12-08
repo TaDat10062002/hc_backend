@@ -19,7 +19,5 @@ Response lỗi nghiệp vụ bổ sung `code` ở cấp cao nhất; giữ nguyê
 | `USER_INVALID_PAGINATION` | 400 | Invalid page or limit. |
 | `USER_EMPTY_UPDATE` | 400 | Update body must not be empty. |
 | `USER_EMAIL_ALREADY_EXISTS` | 409 | User email already exists. |
-| `USER_INVALID_DATE` | 400 | Invalid calendar date. |
-| `USER_INVALID_DATE_RANGE` | 400 | Date range is reversed. |
 
 Lỗi xác thực, phân quyền, UUID và validation dùng cơ chế chung; lỗi hệ thống không dùng mã nghiệp vụ của module. Không thay đổi điều kiện nghiệp vụ, thứ tự kiểm tra hoặc giao dịch.

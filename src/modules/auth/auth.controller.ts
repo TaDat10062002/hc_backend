@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
+import { Public } from './decorators/public.decorator.js';
 import { SESSION_COOKIE_NAME } from './services/session.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
@@ -23,6 +24,7 @@ import {
   ApiCookieAuth,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -35,6 +37,7 @@ export class AuthController {
     private readonly passwordReset: PasswordResetService,
   ) {}
 
+  @Public()
   @Post('login')
   @HttpCode(200)
   @ApiOperation({ summary: 'Đăng nhập và tạo phiên làm việc' })
@@ -51,6 +54,7 @@ export class AuthController {
     await this.auth.login(body.email, body.password, req);
   }
 
+  @Public()
   @Post('forgot-password')
   @HttpCode(200)
   @ApiOperation({ summary: 'Yêu cầu liên kết đặt lại mật khẩu' })
@@ -61,6 +65,7 @@ export class AuthController {
     await this.passwordReset.request(body.email);
   }
 
+  @Public()
   @Post('reset-password')
   @HttpCode(200)
   @ApiOperation({ summary: 'Đặt lại mật khẩu bằng liên kết' })
@@ -70,6 +75,10 @@ export class AuthController {
   }
 
   @Get('me')
+  @ApiServiceUnavailableResponse({
+    description:
+      'Tạm thời không kiểm tra được phiên (AUTHZ_IDENTITY_UNAVAILABLE).',
+  })
   @ApiOperation({ summary: 'Lấy thông tin tài khoản của phiên hiện tại' })
   @ApiCookieAuth('helpcenter.sid')
   @ApiOkResponse({ description: 'Thông tin tài khoản hiện tại.' })
@@ -91,6 +100,13 @@ export class AuthController {
   }
 
   @Patch('update-profile')
+  @ApiUnauthorizedResponse({
+    description: 'Phiên không hợp lệ hoặc đã hết hạn.',
+  })
+  @ApiServiceUnavailableResponse({
+    description:
+      'Tạm thời không kiểm tra được phiên (AUTHZ_IDENTITY_UNAVAILABLE).',
+  })
   @ApiCookieAuth('helpcenter.sid')
   @ApiOperation({ summary: 'Cập nhật hồ sơ cá nhân' })
   @ResponseMessage('Cập nhật hồ sơ thành công')
@@ -100,6 +116,13 @@ export class AuthController {
   }
 
   @Patch('update-password')
+  @ApiUnauthorizedResponse({
+    description: 'Phiên không hợp lệ hoặc đã hết hạn.',
+  })
+  @ApiServiceUnavailableResponse({
+    description:
+      'Tạm thời không kiểm tra được phiên (AUTHZ_IDENTITY_UNAVAILABLE).',
+  })
   @ApiCookieAuth('helpcenter.sid')
   @ApiOperation({ summary: 'Đổi mật khẩu và kết thúc phiên hiện tại' })
   @ResponseMessage('Đổi mật khẩu thành công, vui lòng đăng nhập lại')
@@ -113,6 +136,10 @@ export class AuthController {
   }
 
   @Post('logout')
+  @ApiServiceUnavailableResponse({
+    description:
+      'Tạm thời không kiểm tra được phiên (AUTHZ_IDENTITY_UNAVAILABLE).',
+  })
   @HttpCode(200)
   @ApiOperation({ summary: 'Đăng xuất và hủy phiên hiện tại' })
   @ApiCookieAuth('helpcenter.sid')

@@ -1,5 +1,4 @@
-import { Controller, Get, Req } from '@nestjs/common';
-import type { Request } from 'express';
+import { Controller, Get } from '@nestjs/common';
 import {
   ApiCookieAuth,
   ApiForbiddenResponse,
@@ -10,8 +9,12 @@ import {
 } from '@nestjs/swagger';
 import { ResponseMessage } from '../../../common/response/response-message.decorator.js';
 import { SystemPermissionsService } from './system-permissions.service.js';
+import { Roles } from '../../auth/decorators/roles.decorator.js';
+import { ApiAuthorizationResponses } from '../../auth/decorators/api-authorization-responses.decorator.js';
 
 @Controller('system-permissions')
+@Roles('SUPERADMIN')
+@ApiAuthorizationResponses()
 @ApiTags('Superadmin - System permissions')
 export class SystemPermissionsController {
   constructor(private readonly permissions: SystemPermissionsService) {}
@@ -23,7 +26,7 @@ export class SystemPermissionsController {
   @ApiUnauthorizedResponse({ description: 'Sign-in is required, the session is invalid, or the account is inactive.' })
   @ApiForbiddenResponse({ description: 'Only SUPERADMIN accounts can view the catalog.' })
   @ResponseMessage('System permission catalog retrieved successfully')
-  async findAll(@Req() request: Request) {
-    return this.permissions.findAll(request.session?.userId);
+  async findAll() {
+    return this.permissions.findAll();
   }
 }

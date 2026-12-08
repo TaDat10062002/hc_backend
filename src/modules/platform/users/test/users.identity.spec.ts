@@ -2,7 +2,6 @@ import { hash } from 'argon2';
 import { AuthService } from '../../../auth/auth.service.js';
 import type { AuthRepository } from '../../../auth/auth.repository.js';
 import type { RedisService } from '../../../../infrastructure/redis/redis.service.js';
-import type { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
 import { UsersService } from '../users.service.js';
 import type { UsersRepository } from '../users.repository.js';
 
@@ -56,12 +55,11 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
           Object.assign(user, data);
           return user;
         },
-        updatePassword: async (_id: string, password: string) => {
+        updatePassword: async (_scope: string, _id: string, password: string) => {
           passwordHash = password;
           return user;
         },
       } as unknown as UsersRepository,
-      { authorize: async () => {} } as unknown as SuperadminAuthService,
       redis,
     );
     const context = {
@@ -71,7 +69,7 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
       },
     } as unknown as Parameters<AuthService['currentSession']>[0];
     expect((await auth.currentSession(context)).name).toBe('Before');
-    await users.update('superadmin', user.id, { name: 'After' });
+    await users.update(user.id, { name: 'After' });
     expect((await auth.currentSession(context)).name).toBe('After');
     expect(identity).toHaveBeenCalledTimes(2);
     expect(redis.client.set).toHaveBeenLastCalledWith(
@@ -79,7 +77,7 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
       expect.any(String),
       { EX: 60 },
     );
-    await users.password('superadmin', user.id, {
+    await users.password('platform', user.id, {
       newPassword: 'new-password',
     });
     await expect(auth.authenticate(user.email, 'old-password')).rejects.toThrow(

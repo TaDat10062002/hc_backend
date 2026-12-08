@@ -9,5 +9,8 @@ Response lỗi nghiệp vụ auth giữ nguyên HTTP status và các trường h
 | `AUTH_INVALID_SESSION` | Phiên không hợp lệ hoặc tài khoản không còn hoạt động. |
 | `AUTH_SESSION_UNAVAILABLE` | Không thể truy cập phiên khi đăng nhập. |
 | `AUTH_INVALID_RESET_LINK` | Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. |
+| `AUTHZ_ROLE_REQUIRED` | (403) Không đúng role hệ thống mà endpoint yêu cầu. |
+| `AUTHZ_PERMISSION_DENIED` | (403) Thiếu mã quyền mà endpoint yêu cầu. |
+| `AUTHZ_IDENTITY_UNAVAILABLE` | (503) Tạm thời không nạp được identity; client có thể thử lại. |
 
 Lỗi validation vẫn trả về danh sách lỗi trường trong `data.errors`; lỗi khác có thể không có `code`. Yêu cầu quên mật khẩu luôn trả về thông báo chung như trước.

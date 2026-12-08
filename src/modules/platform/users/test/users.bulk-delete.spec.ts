@@ -8,7 +8,6 @@ import {
 import { UsersService } from '../users.service.js';
 import type { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import type { RedisService } from '../../../../infrastructure/redis/redis.service.js';
-import type { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
 
 // In-memory transaction rollback verifies batch orchestration, not PostgreSQL locks.
 describe('Bulk user deletion without database', () => {
@@ -42,7 +41,6 @@ describe('Bulk user deletion without database', () => {
   const del = vi.fn();
   const service = new UsersService(
     repository,
-    { authorize: vi.fn() } as unknown as SuperadminAuthService,
     { client: { del, incr: vi.fn(async () => 1) } } as unknown as RedisService,
   );
   beforeEach(() => {
@@ -89,7 +87,7 @@ describe('Bulk user deletion without database', () => {
 
   it('locks all tenants then users in sorted order, preserves links and deletes both states across tenants', async () => {
     const before = structuredClone(rows);
-    expect(await service.bulkDelete('admin', { ids })).toEqual({
+    expect(await service.bulkDelete('platform', { ids })).toEqual({
       deletedCount: 2,
     });
     expect(transaction).toHaveBeenCalledTimes(1);
@@ -120,7 +118,7 @@ describe('Bulk user deletion without database', () => {
   it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('preserves tenant and role on bulk deletion for %s', async (role) => {
     rows[0].roles = role === null ? null : { code: role };
     const before = structuredClone(rows);
-    await service.bulkDelete('admin', { ids });
+    await service.bulkDelete('platform', { ids });
     rows.forEach((row, i) => expect(row).toEqual({
       ...before[i], status: 'DELETED', updated_at: expect.any(Date),
     }));
@@ -134,7 +132,7 @@ describe('Bulk user deletion without database', () => {
       if (state === 'disappeared') missingAfterLock = true;
       if (state === 'deleted') rows[1].status = 'DELETED';
       const before = structuredClone(rows);
-      await expect(service.bulkDelete('admin', { ids })).rejects.toMatchObject({
+      await expect(service.bulkDelete('platform', { ids })).rejects.toMatchObject({
         status: state === 'deleted' ? 409 : 404,
       });
       expect(rows).toEqual(before);
@@ -146,7 +144,7 @@ describe('Bulk user deletion without database', () => {
   it('rolls back a failed write without cache cleanup or leaking internal errors', async () => {
     failWrite = true;
     const before = structuredClone(rows);
-    await expect(service.bulkDelete('admin', { ids })).rejects.toThrow(
+    await expect(service.bulkDelete('platform', { ids })).rejects.toThrow(
       'Unable to delete users.',
     );
     expect(rows).toEqual(before);
@@ -156,7 +154,7 @@ describe('Bulk user deletion without database', () => {
 
   it('retries stale tenant locks at most three times without writing', async () => {
     changeTenant = true;
-    await expect(service.bulkDelete('admin', { ids })).rejects.toMatchObject({
+    await expect(service.bulkDelete('platform', { ids })).rejects.toMatchObject({
       status: 409,
     });
     expect(transaction).toHaveBeenCalledTimes(3);
@@ -168,7 +166,7 @@ describe('Bulk user deletion without database', () => {
       .spyOn(Logger.prototype, 'warn')
       .mockImplementation(() => {});
     del.mockRejectedValueOnce(new Error('Redis unavailable'));
-    await expect(service.bulkDelete('admin', { ids })).resolves.toEqual({
+    await expect(service.bulkDelete('platform', { ids })).resolves.toEqual({
       deletedCount: 2,
     });
     expect(rows.every((row) => row.status === 'DELETED')).toBe(true);

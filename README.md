@@ -31,6 +31,61 @@ Luồng đăng ký gói hiện hành: [kích hoạt ban đầu, nâng Free → P
 
 Set `NODE_ENV=development` and start the backend, then open `http://localhost:3000/api/v1/docs` to browse the Swagger UI. Swagger is not mounted in other environments. Authentication endpoints use the `helpcenter.sid` session cookie.
 
+## Phân quyền API
+
+Mọi endpoint dưới `/api/v1` đều đi qua `AuthorizationGuard` toàn cục và **mặc định yêu cầu đăng nhập**. Guard lấy identity (role, tenantId, permissions) từ Redis `auth:identity:<userId>` (TTL 60 giây), cache thiếu thì đọc database. Luồng chi tiết: [sequence-diagram.md](openspec/changes/add-api-authorization/sequence-diagram.md).
+
+Khai báo yêu cầu ở endpoint mới bằng decorator trong `src/modules/auth/decorators/` (mức method ghi đè mức class):
+
+| Decorator | Ý nghĩa |
+| --- | --- |
+| (không khai báo) | Chỉ cần đăng nhập. |
+| `@Public()` | Không cần đăng nhập. |
+| `@Roles('SUPERADMIN')` / `@Roles('ADMIN')` | Cần đúng role hệ thống; ADMIN còn phải thuộc một tenant. |
+| `@RequirePermissions(...codes)` | Cần tất cả mã quyền. |
+| `@RequireAnyPermission(...codes)` | Cần ít nhất một mã (dùng cho cặp `.own` / `.all`). |
+
+Endpoint theo mã quyền luôn từ chối tài khoản không thuộc tenant (kể cả SUPERADMIN). Guard không kiểm tra cấp bản ghi (tenant của resource, chủ sở hữu); service của module phải tự làm. Gắn `@ApiAuthorizationResponses()` để Swagger mô tả 401/403/503. Mã lỗi: [auth/docs/ERROR_CODES.md](src/modules/auth/docs/ERROR_CODES.md).
+
+### Endpoint stub `workspace/`
+
+Chỉ để kiểm thử phân quyền: trả `{ action, requiredPermissions, stub: true }`, không đọc hay ghi database. Đường dẫn có tiền tố `/api/v1/workspace`.
+
+| Method + path | Mã quyền (`a` \| `b`: cần một trong hai) |
+| --- | --- |
+| `POST /articles` | `article.create` |
+| `GET /articles`, `GET /articles/:id` | `article.read.own` \| `article.read.all` |
+| `PATCH /articles/:id` | `article.update.own` \| `article.update.all` |
+| `DELETE /articles/:id` | `article.delete.own` \| `article.delete.all` |
+| `POST /articles/:id/restore` | `article.restore` |
+| `POST /articles/:id/publish` | `article.publish` |
+| `GET /articles/:id/preview` | `article.preview.own` \| `article.preview.all` |
+| `POST /categories` | `category.create` |
+| `GET /categories`, `GET /categories/:id` | `category.read` |
+| `PATCH /categories/:id` | `category.update` |
+| `DELETE /categories/:id` | `category.delete` |
+| `POST /categories/:id/restore` | `category.restore` |
+| `POST /sections` | `section.create` |
+| `GET /sections`, `GET /sections/:id` | `section.read` |
+| `PATCH /sections/:id` | `section.update` |
+| `DELETE /sections/:id` | `section.delete` |
+| `POST /sections/:id/restore` | `section.restore` |
+| `POST /media` | `media.upload` |
+| `GET /media` | `media.read` |
+| `PATCH /media/:id` | `media.update` |
+| `DELETE /media/:id` | `media.delete.own` \| `media.delete.all` |
+| `GET /reviews/queue` | `review.queue.read` |
+| `POST /reviews/articles/:id/submit` | `review.submit.own` \| `review.submit.all` |
+| `POST /reviews/:id/decision` | `review.decide` |
+| `GET /chatbot/settings` | `chatbot.settings.view` |
+| `PATCH /chatbot/settings` | `chatbot.settings.update` |
+| `POST /chatbot/knowledge` | `chatbot.knowledge.manage` |
+| `GET /chatbot/conversations` | `chatbot.conversation.read` |
+| `DELETE /chatbot/conversations/:id` | `chatbot.conversation.delete` |
+| `GET /chatbot/analytics` | `chatbot.analytics.read` |
+| `GET /tenant-settings` | `tenant_settings.view` |
+| `PATCH /tenant-settings` | `tenant_settings.update` |
+
 ## Project setup
 
 ```bash

@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { hash } from 'argon2';
-import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { ActivateTenantRegistrationDto } from './dto/activate-tenant-registration.dto.js';
 import { CreateTenantRegistrationDto } from './dto/create-tenant-registration.dto.js';
@@ -38,7 +37,6 @@ type RegistrationListResult = {
 export class TenantRegistrationsService {
   constructor(
     private readonly repository: TenantRegistrationsRepository,
-    private readonly auth: SuperadminAuthService,
     private readonly redis: RedisService,
   ) {}
 
@@ -70,17 +68,11 @@ export class TenantRegistrationsService {
     );
   }
 
-  private authorize(userId?: string) {
-    return this.auth.authorize(userId, 'tenant registrations');
-  }
-
   async changePackage(
-    userId: string | undefined,
     id: string,
     code: 'HC_FREE' | 'HC_PRO',
     dto?: UpgradeTenantRegistrationDto,
   ) {
-    await this.authorize(userId);
     let period: { startedAt: Date; endedAt: Date } | undefined;
     if (code === 'HC_PRO') {
       const startedAt = new Date(dto?.started_at ?? '');
@@ -102,8 +94,7 @@ export class TenantRegistrationsService {
     return this.detail(row);
   }
 
-  async create(userId: string | undefined, dto: CreateTenantRegistrationDto) {
-    await this.authorize(userId);
+  async create(dto: CreateTenantRegistrationDto) {
     try {
       const row = await this.repository.create(dto.tenantId, dto.packageId);
       await this.invalidateCache();
@@ -126,10 +117,8 @@ export class TenantRegistrationsService {
   }
 
   async list(
-    userId: string | undefined,
     query: ListTenantRegistrationsQueryDto,
   ): Promise<RegistrationListResult> {
-    await this.authorize(userId);
     const page = Number(query.page ?? 1);
     const limit = Number(query.limit ?? 10);
     if (
@@ -175,8 +164,7 @@ export class TenantRegistrationsService {
     return result;
   }
 
-  async findOne(userId: string | undefined, id: string) {
-    await this.authorize(userId);
+  async findOne(id: string) {
     const version = await this.cacheVersion();
     const key = `tenant-registrations:detail:${version}:${id}`;
     const cached = await this.redis.client.get(key);
@@ -195,12 +183,7 @@ export class TenantRegistrationsService {
     return result;
   }
 
-  async update(
-    userId: string | undefined,
-    id: string,
-    dto: UpdateTenantRegistrationDto,
-  ) {
-    await this.authorize(userId);
+  async update(id: string, dto: UpdateTenantRegistrationDto) {
     try {
       const row = await this.repository.updatePending(id, dto.packageId);
       await this.invalidateCache();
@@ -229,8 +212,7 @@ export class TenantRegistrationsService {
     }
   }
 
-  async delete(userId: string | undefined, id: string) {
-    await this.authorize(userId);
+  async delete(id: string) {
     const result = await this.repository.deletePending(id);
     if (result.count === 1) {
       await this.invalidateCache();
@@ -249,19 +231,13 @@ export class TenantRegistrationsService {
     );
   }
 
-  async deleteMany(userId: string | undefined, selectedIds: string[]) {
-    await this.authorize(userId);
+  async deleteMany(selectedIds: string[]) {
     const result = await this.repository.deletePendingMany(selectedIds);
     if (result.count > 0) await this.invalidateCache();
     return result;
   }
 
-  async activate(
-    userId: string | undefined,
-    id: string,
-    dto: ActivateTenantRegistrationDto,
-  ) {
-    await this.authorize(userId);
+  async activate(id: string, dto: ActivateTenantRegistrationDto) {
     const startedAt = dto.startedAt ? new Date(dto.startedAt) : null;
     const endedAt = dto.endedAt ? new Date(dto.endedAt) : null;
     if (!startedAt || !endedAt) {

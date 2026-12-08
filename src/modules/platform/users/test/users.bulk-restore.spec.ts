@@ -5,7 +5,6 @@ import { UsersRepository } from '../users.repository.js';
 import { UsersService } from '../users.service.js';
 import type { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import type { RedisService } from '../../../../infrastructure/redis/redis.service.js';
-import type { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
 
 // Stateful mock checks visibility of earlier batch writes and rollback. It does
 // not emulate PostgreSQL locking, isolation, RLS, or the partial unique index.
@@ -46,7 +45,6 @@ describe('Bulk restore to ACTIVE without database', () => {
   const del = vi.fn();
   const service = new UsersService(
     repository,
-    { authorize: vi.fn() } as unknown as SuperadminAuthService,
     { client: { del, incr: vi.fn(async () => 1) } } as unknown as RedisService,
   );
 
@@ -109,7 +107,7 @@ describe('Bulk restore to ACTIVE without database', () => {
     async (sameTenant) => {
       if (sameTenant) rows[1].tenant_id = rows[0].tenant_id;
       const before = structuredClone(rows);
-      expect(await service.bulkRestore('admin', { ids })).toEqual({
+      expect(await service.bulkRestore('platform', { ids })).toEqual({
         restoredCount: 2,
       });
       expect(transaction).toHaveBeenCalledTimes(1);
@@ -133,7 +131,7 @@ describe('Bulk restore to ACTIVE without database', () => {
   it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('preserves tenant and role on bulk restore for %s', async (role) => {
     rows[0].roles = role === null ? null : { code: role };
     const before = structuredClone(rows);
-    await service.bulkRestore('admin', { ids });
+    await service.bulkRestore('platform', { ids });
     rows.forEach((row, i) => expect(row).toEqual({
       ...before[i], status: 'ACTIVE', updated_at: expect.any(Date),
     }));
@@ -142,7 +140,7 @@ describe('Bulk restore to ACTIVE without database', () => {
   it('counts the entire batch against capacity and rolls back the first restore', async () => {
     rows[1].tenant_id = rows[0].tenant_id;
     tx.packages.findUnique.mockResolvedValue({ max_users: 1 });
-    await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject({
+    await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject({
       status: 409,
     });
     expect(tx.users.update).toHaveBeenCalledTimes(1);
@@ -155,7 +153,7 @@ describe('Bulk restore to ACTIVE without database', () => {
     rows.forEach((row) => {
       row.roles!.code = 'ADMIN';
     });
-    await expect(service.bulkRestore('admin', { ids })).rejects.toThrow(
+    await expect(service.bulkRestore('platform', { ids })).rejects.toThrow(
       'ACTIVE ADMIN',
     );
     expect(tx.users.update).toHaveBeenCalledTimes(1);
@@ -166,7 +164,7 @@ describe('Bulk restore to ACTIVE without database', () => {
   it('rejects an existing ACTIVE ADMIN', async () => {
     rows[0].roles!.code = 'ADMIN';
     tx.users.findFirst.mockResolvedValue({ id: randomUUID() });
-    await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject({
+    await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject({
       status: 409,
     });
     expect(tx.users.update).not.toHaveBeenCalled();
@@ -176,7 +174,7 @@ describe('Bulk restore to ACTIVE without database', () => {
     'rejects %s users before any write',
     async (status) => {
       rows[1].status = status;
-      await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject(
+      await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject(
         { status: 409 },
       );
       expect(tx.users.update).not.toHaveBeenCalled();
@@ -192,7 +190,7 @@ describe('Bulk restore to ACTIVE without database', () => {
           .mockResolvedValueOnce(structuredClone(rows))
           .mockResolvedValue([rows[0]]);
       else tx.users.findMany.mockResolvedValue([rows[0]]);
-      await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject(
+      await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject(
         { status: 404 },
       );
       expect(tx.users.update).not.toHaveBeenCalled();
@@ -224,7 +222,7 @@ describe('Bulk restore to ACTIVE without database', () => {
     if (state === 'missing-package')
       tx.packages.findUnique.mockResolvedValue(null);
     if (state === 'full') tx.users.count.mockResolvedValue(2);
-    await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject({
+    await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject({
       status: state === 'missing-tenant' ? 404 : 409,
     });
     expect(tx.users.update).not.toHaveBeenCalled();
@@ -234,7 +232,7 @@ describe('Bulk restore to ACTIVE without database', () => {
     tx.tenants.findUnique
       .mockResolvedValueOnce({ status: 'ACTIVE' })
       .mockResolvedValueOnce({ status: 'INACTIVE' });
-    await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject({
+    await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject({
       status: 409,
     });
     expect(tx.users.update).toHaveBeenCalledTimes(1);
@@ -244,7 +242,7 @@ describe('Bulk restore to ACTIVE without database', () => {
 
   it('rolls back both writes on a later write error, hiding internal arguments', async () => {
     failAt = 2;
-    await expect(service.bulkRestore('admin', { ids })).rejects.toThrow(
+    await expect(service.bulkRestore('platform', { ids })).rejects.toThrow(
       'Unable to restore users.',
     );
     expect(rows.every((row) => row.status === 'DELETED')).toBe(true);
@@ -258,7 +256,7 @@ describe('Bulk restore to ACTIVE without database', () => {
       if (++reads % 2 === 0) result[0].tenant_id = randomUUID();
       return result;
     });
-    await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject({
+    await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject({
       status: 409,
     });
     expect(transaction).toHaveBeenCalledTimes(3);
@@ -272,7 +270,7 @@ describe('Bulk restore to ACTIVE without database', () => {
         clientVersion: 'test',
       }),
     );
-    await expect(service.bulkRestore('admin', { ids })).rejects.toMatchObject({
+    await expect(service.bulkRestore('platform', { ids })).rejects.toMatchObject({
       status: 409,
     });
     expect(del).not.toHaveBeenCalled();
@@ -283,7 +281,7 @@ describe('Bulk restore to ACTIVE without database', () => {
       .spyOn(Logger.prototype, 'warn')
       .mockImplementation(() => {});
     del.mockRejectedValueOnce(new Error('redis down'));
-    await expect(service.bulkRestore('admin', { ids })).resolves.toEqual({
+    await expect(service.bulkRestore('platform', { ids })).resolves.toEqual({
       restoredCount: 2,
     });
     expect(del).toHaveBeenNthCalledWith(2, `auth:identity:${ids[1]}`);

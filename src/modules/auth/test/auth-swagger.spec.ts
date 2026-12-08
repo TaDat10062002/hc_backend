@@ -16,7 +16,10 @@ describe('Auth Swagger bodies', () => {
     const app = module.createNestApplication();
     await app.init();
     try {
-      const document = SwaggerModule.createDocument(app, { openapi: '3.0.0', info: { title: 'Auth', version: '1' } });
+      const document = SwaggerModule.createDocument(app, {
+        openapi: '3.0.0',
+        info: { title: 'Auth', version: '1' },
+      });
       const expected = [
         ['login', ['email', 'password']],
         ['forgot-password', ['email']],
@@ -27,9 +30,13 @@ describe('Auth Swagger bodies', () => {
       for (const [path, required] of expected) {
         const operation = document.paths[`/auth/${path}`];
         const method = path.startsWith('update-') ? 'patch' : 'post';
-        const schema = operation?.[method]?.requestBody?.content?.['application/json']?.schema;
+        const schema =
+          operation?.[method]?.requestBody?.content?.['application/json']
+            ?.schema;
         expect(schema?.$ref).toBeDefined();
-        const name = schema?.$ref?.split('/').pop() as keyof typeof document.components.schemas;
+        const name = schema?.$ref
+          ?.split('/')
+          .pop() as keyof typeof document.components.schemas;
         const body = document.components.schemas[name];
         expect(body?.required ?? []).toEqual(required);
         expect(Object.keys(body?.properties ?? {})).not.toHaveLength(0);

@@ -7,7 +7,7 @@ import { verify } from 'argon2';
 import { Prisma } from '../../../../generated/prisma/client.js';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import { RedisService } from '../../../../infrastructure/redis/redis.service.js';
-import { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
+import { authorizationFromUserRow } from '../../../auth/test/authorization-test.providers.js';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
 import { UsersRepository } from '../users.repository.js';
 import { UsersService } from '../users.service.js';
@@ -159,7 +159,7 @@ describe('Tenant user API lifecycle without database', () => {
       providers: [
         UsersService,
         UsersRepository,
-        SuperadminAuthService,
+        ...authorizationFromUserRow(() => prisma.users.findUnique()),
         { provide: PrismaService, useValue: prisma },
         { provide: RedisService, useValue: { client: { del: async () => 1, get: async () => null, set: async () => {}, incr: async () => 1 } } },
       ],

@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { CreateTenantDto } from './dto/create-tenant.dto.js';
 import { ListTenantsQueryDto } from './dto/list-tenants-query.dto.js';
@@ -34,14 +33,9 @@ export class TenantsService {
   constructor(
     private readonly repository: TenantsRepository,
     private readonly redis: RedisService,
-    private readonly auth: SuperadminAuthService,
   ) {}
 
-  async listActive(
-    userId: string | undefined,
-    query: ListActiveTenantsQueryDto,
-  ) {
-    await this.authorize(userId);
+  async listActive(query: ListActiveTenantsQueryDto) {
     const limit = Number(query.limit ?? 100);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw tenantError(TenantErrorCode.INVALID_LIMIT, 'Invalid limit.', 400);
@@ -72,10 +66,6 @@ export class TenantsService {
     await this.redis.client.incr(CACHE_VERSION_KEY);
   }
 
-  private async authorize(userId?: string) {
-    await this.auth.authorize(userId, 'tenants');
-  }
-
   private detail(row: {
     id: string;
     name: string;
@@ -103,8 +93,7 @@ export class TenantsService {
     );
   }
 
-  async create(userId: string | undefined, dto: CreateTenantDto) {
-    await this.authorize(userId);
+  async create(dto: CreateTenantDto) {
     try {
       const row = await this.repository.create(dto);
       await this.invalidateCache();
@@ -120,11 +109,7 @@ export class TenantsService {
     }
   }
 
-  async list(
-    userId: string | undefined,
-    query: ListTenantsQueryDto,
-  ): Promise<TenantListResult> {
-    await this.authorize(userId);
+  async list(query: ListTenantsQueryDto): Promise<TenantListResult> {
     const page = Number(query.page ?? 1);
     const limit = Number(query.limit ?? 10);
     if (
@@ -170,8 +155,7 @@ export class TenantsService {
     return result;
   }
 
-  async findOne(userId: string | undefined, id: string) {
-    await this.authorize(userId);
+  async findOne(id: string) {
     const version = await this.cacheVersion();
     const key = `tenants:detail:${version}:${id}`;
     const cached = await this.redis.client.get(key);
@@ -187,8 +171,7 @@ export class TenantsService {
     return result;
   }
 
-  async update(userId: string | undefined, id: string, dto: UpdateTenantDto) {
-    await this.authorize(userId);
+  async update(id: string, dto: UpdateTenantDto) {
     try {
       const row = await this.repository.update(id, dto);
       await this.invalidateCache();
@@ -217,12 +200,7 @@ export class TenantsService {
     }
   }
 
-  async updateStatus(
-    userId: string | undefined,
-    id: string,
-    dto: UpdateTenantStatusDto,
-  ) {
-    await this.authorize(userId);
+  async updateStatus(id: string, dto: UpdateTenantStatusDto) {
     try {
       const row = await this.repository.setStatus(
         id,
@@ -249,8 +227,7 @@ export class TenantsService {
     }
   }
 
-  async delete(userId: string | undefined, id: string) {
-    await this.authorize(userId);
+  async delete(id: string) {
     try {
       const row = await this.repository.setStatus(
         id,
@@ -277,15 +254,13 @@ export class TenantsService {
     }
   }
 
-  async deleteMany(userId: string | undefined, selectedIds: string[]) {
-    await this.authorize(userId);
+  async deleteMany(selectedIds: string[]) {
     const result = await this.repository.markDeletedMany(selectedIds);
     if (result.count > 0) await this.invalidateCache();
     return result;
   }
 
-  async restore(userId: string | undefined, id: string) {
-    await this.authorize(userId);
+  async restore(id: string) {
     try {
       const row = await this.repository.setStatus(id, 'DELETED', 'INACTIVE');
       await this.invalidateCache();

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Cho SUPERADMIN quản lý tài khoản thuộc mọi tenant, hỗ trợ mật khẩu và vòng đời tài khoản, đồng thời bảo đảm hạn mức người dùng của gói và tính duy nhất của ADMIN hoạt động.
+Cho SUPERADMIN quản lý tài khoản thuộc mọi tenant và ADMIN quản lý tài khoản trong tenant của mình, hỗ trợ mật khẩu và vòng đời tài khoản, đồng thời bảo đảm hạn mức người dùng của gói và tính duy nhất của ADMIN hoạt động.
 
 ## ADDED Requirements
 
@@ -128,42 +128,31 @@ GET /api/v1/users MUST hỗ trợ page, limit, search theo tên hoặc email kh�
 - **WHEN** page/limit không là số nguyên dương, limit vượt 100, offset không an toàn, status hoặc tenant_id sai định dạng
 - **THEN** API trả 400
 
-### Requirement: Lọc ngày tạo và cập nhật
-Danh sách user MUST hỗ trợ created_from, created_to, updated_from và updated_to dưới dạng ngày YYYY-MM-DD. Ngày MUST được hiểu theo Asia/Ho_Chi_Minh, gồm trọn ngày đầu và cuối; các bộ lọc MUST kết hợp bằng AND. Ngày sai hoặc khoảng từ lớn hơn đến MUST trả 400.
+### Requirement: Chỉ đổi tên user sau khi tạo
+PATCH /api/v1/users/:id MUST chỉ nhận name cho user ACTIVE hoặc INACTIVE, trim và không cho rỗng, cập nhật updated_at và dọn cache identity sau commit. SUPERADMIN MUST NOT đổi được role của user qua API này hoặc API khác; email, avatar_url, tenant_id và status cũng MUST NOT được sửa qua route này.
 
-#### Scenario: Lọc trọn một ngày
-- **WHEN** created_from và created_to cùng là 2026-11-20
-- **THEN** chỉ trả user tạo từ 00:00 ngày đó đến trước 00:00 ngày kế tiếp theo Asia/Ho_Chi_Minh
+#### Scenario: Đổi tên
+- **WHEN** SUPERADMIN gửi name hợp lệ cho user ACTIVE hoặc INACTIVE
+- **THEN** trả 200 với tên mới; role và tenant giữ nguyên
 
-#### Scenario: Khoảng một phía
-- **WHEN** chỉ cung cấp updated_from hoặc updated_to
-- **THEN** chỉ áp dụng cận được cung cấp và giữ các bộ lọc còn lại
+#### Scenario: Gửi role
+- **WHEN** body chứa role_id hoặc role, kể cả kèm name hợp lệ, với user ở bất kỳ role hay trạng thái nào
+- **THEN** trả 400 và không thay đổi dữ liệu hay dọn cache identity
 
-### Requirement: Chỉ xem thông tin user sau khi tạo
-Hệ thống MUST NOT cung cấp endpoint PATCH /api/v1/users/:id. Route MUST không xuất hiện trong Swagger. Request đến route đã xóa MUST trả 404, không cập nhật dữ liệu và không dọn cache identity. UI chi tiết user MUST khóa tất cả trường và không hiển thị nút lưu; form tạo user và các endpoint trạng thái, mật khẩu, xóa, khôi phục riêng MUST giữ nguyên chức năng.
+#### Scenario: Body không hợp lệ
+- **WHEN** body rỗng, name rỗng hoặc null, hoặc có email, avatar_url, tenant_id, status hay field lạ
+- **THEN** trả 400 và không cập nhật một phần
 
-#### Scenario: Endpoint cập nhật thông tin đã xóa
-- **WHEN** gửi PATCH /api/v1/users/:id với body rỗng hoặc name/email/avatar_url/role/role_id/tenant_id, bất kể role và trạng thái user
-- **THEN** trả 404 và không thay đổi dữ liệu hay dọn cache identity
-
-#### Scenario: Xem user hiện hữu
-- **WHEN** mở chi tiết user ACTIVE, INACTIVE hoặc DELETED
-- **THEN** toàn bộ trường bị khóa và không có nút lưu; không gửi PATCH sửa thông tin, chỉ giữ thao tác riêng phù hợp trạng thái
+#### Scenario: User đã xóa
+- **WHEN** đổi tên user DELETED
+- **THEN** trả 409 và giữ nguyên dữ liệu
 
 ### Requirement: Không chuyển tenant cho mọi role
-Sau khi tạo user, SUPERADMIN MUST NOT chuyển user sang tenant khác với bất kỳ role nào, gồm ADMIN, EDITOR, role tùy chỉnh và role null. Quy tắc MUST không phụ thuộc lịch sử role; user từng là ADMIN rồi được hạ xuống EDITOR MUST vẫn giữ tenant ban đầu. Mọi thao tác cập nhật, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn hoặc hàng loạt MUST giữ nguyên tenant_id.
+Sau khi tạo user, SUPERADMIN MUST NOT chuyển user sang tenant khác với bất kỳ role nào, gồm ADMIN, EDITOR, role tùy chỉnh và role null. Mọi thao tác đổi tên, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn hoặc hàng loạt MUST giữ nguyên tenant_id.
 
-#### Scenario: Gửi tenant khác cho các role trong phạm vi
-- **WHEN** SUPERADMIN gửi PATCH /api/v1/users/:id chứa tenant_id khác hiện tại cho user ACTIVE hoặc INACTIVE có role ADMIN, EDITOR, role tùy chỉnh hoặc null
-- **THEN** API trả 404 vì endpoint đã xóa và không cập nhật tenant_id hay bất kỳ trường nào khác, kể cả name hợp lệ gửi cùng body
-
-#### Scenario: User đã được hạ từ ADMIN xuống EDITOR
-- **WHEN** user hiện là EDITOR và từng là ADMIN, SUPERADMIN gửi PATCH chứa tenant_id của tenant khác
-- **THEN** API trả 404 và giữ nguyên tenant ban đầu; việc hạ role trước đó không tạo ngoại lệ
-
-#### Scenario: Gửi tenant hiện tại hoặc đổi role cùng request
-- **WHEN** PATCH chứa tenant_id hiện tại hoặc chứa cả tenant_id và role/role_id
-- **THEN** API trả 404 vì endpoint đã xóa; không cập nhật một phần
+#### Scenario: Gửi tenant_id khi đổi tên
+- **WHEN** SUPERADMIN gửi PATCH /api/v1/users/:id chứa tenant_id, khác hoặc giống tenant hiện tại, cho user có role bất kỳ
+- **THEN** trả 400 và không cập nhật tenant_id hay trường nào khác
 
 ### Requirement: Đổi trạng thái và xóa mềm
 PATCH /api/v1/users/:id/status MUST nhận ACTIVE hoặc INACTIVE cho user chưa xóa; DELETE /api/v1/users/:id MUST chuyển sang DELETED. Mọi thao tác thành công MUST cập nhật updated_at và giữ dữ liệu liên kết. User DELETED MUST không được sửa trạng thái qua route status; thao tác trên trạng thái không phù hợp MUST trả 409.
@@ -254,3 +243,72 @@ Các thao tác MUST không tạo hai ADMIN ACTIVE hoặc vượt suất do reque
 #### Scenario: Hai ADMIN cùng được kích hoạt
 - **WHEN** hai request cùng làm ADMIN khác nhau trở thành ACTIVE trong một tenant
 - **THEN** tối đa một ADMIN ACTIVE sau khi hoàn tất
+
+### Requirement: ADMIN quản lý user trong tenant của mình
+Hệ thống MUST cung cấp /api/v1/tenant/users cho tài khoản ACTIVE có role ADMIN và thuộc một tenant: tạo, danh sách, chi tiết, đổi trạng thái, đặt mật khẩu, xóa mềm và khôi phục đơn hoặc hàng loạt. Các thao tác MUST tuân theo cùng validation, phân trang, hạn mức, điều kiện tiếp nhận, ADMIN ACTIVE duy nhất, tính nguyên tử và dọn cache như API /api/v1/users. Hệ thống MUST NOT cung cấp PATCH /api/v1/tenant/users/:id.
+
+#### Scenario: ADMIN tạo user trong tenant
+- **WHEN** ADMIN gửi name, email, password và role_id hợp lệ, tenant còn suất
+- **THEN** trả 201 và user được tạo trong tenant của ADMIN
+
+#### Scenario: Vai trò không được phép
+- **WHEN** SUPERADMIN, user có role tùy chỉnh, role null hoặc ADMIN không có tenant gọi /api/v1/tenant/users
+- **THEN** trả 403 và không thực hiện thao tác
+
+#### Scenario: ADMIN gọi API của SUPERADMIN
+- **WHEN** ADMIN gọi /api/v1/users
+- **THEN** trả 403
+
+### Requirement: Bộ lọc tenant bắt buộc cho ADMIN
+Mọi thao tác qua /api/v1/tenant/users MUST bị giới hạn theo tenant_id lấy từ identity phía server. Giới hạn MUST áp dụng cho mọi truy vấn đọc, đếm, khóa, ghi và cho dữ liệu lấy từ cache; client MUST NOT chọn hoặc ghi đè được. Tài khoản ngoài tenant MUST được xử lý như không tồn tại.
+
+#### Scenario: Danh sách chỉ gồm tenant của ADMIN
+- **WHEN** ADMIN lấy danh sách với search, status hoặc phân trang bất kỳ
+- **THEN** items và total chỉ tính user thuộc tenant của ADMIN
+
+#### Scenario: Không thấy tài khoản ADMIN
+- **WHEN** ADMIN lấy danh sách hoặc chi tiết qua GET /api/v1/tenant/users, kể cả tìm đúng tên, email hoặc ID của tài khoản ADMIN
+- **THEN** tài khoản có role ADMIN của tenant, gồm chính người gọi, không nằm trong items hay total và chi tiết trả 404; API của SUPERADMIN vẫn thấy
+
+#### Scenario: Ghi lên tài khoản ADMIN khác
+- **WHEN** ADMIN đổi trạng thái, đặt mật khẩu, xóa hoặc khôi phục một tài khoản ADMIN khác của tenant, đơn hoặc trong bulk
+- **THEN** trả 404 và không user nào bị thay đổi; chỉ SUPERADMIN quản lý được tài khoản đó
+
+#### Scenario: Client gửi tenant_id
+- **WHEN** request danh sách hoặc tạo của ADMIN có tenant_id, kể cả trùng tenant của ADMIN
+- **THEN** trả 400 và không ghi dữ liệu
+
+#### Scenario: Truy cập user tenant khác
+- **WHEN** ADMIN xem, đổi trạng thái, đặt mật khẩu, xóa hoặc khôi phục user của tenant khác
+- **THEN** trả 404 và không thay đổi dữ liệu
+
+#### Scenario: Batch lẫn user tenant khác
+- **WHEN** bulk-delete hoặc bulk-restore của ADMIN có ít nhất một ID ngoài tenant
+- **THEN** trả 404 và không user nào bị thay đổi
+
+#### Scenario: Cache đã được SUPERADMIN làm nóng
+- **WHEN** SUPERADMIN vừa xem một user của tenant khác, rồi ADMIN xem cùng ID đó
+- **THEN** ADMIN vẫn nhận 404
+
+#### Scenario: Role tenant khác
+- **WHEN** ADMIN tạo user với role_id thuộc tenant khác
+- **THEN** trả 404 và không tạo user
+
+### Requirement: Giới hạn thao tác của ADMIN
+Qua /api/v1/tenant/users, ADMIN MUST NOT tự chuyển INACTIVE, tự xóa mềm hoặc tự đặt mật khẩu tài khoản của mình, và MUST NOT tạo user với role ADMIN hoặc SUPERADMIN.
+
+#### Scenario: Tự khóa hoặc tự xóa
+- **WHEN** ADMIN đổi trạng thái của chính mình sang INACTIVE, xóa chính mình, hoặc gửi bulk-delete có ID của mình
+- **THEN** trả 409 và không thay đổi user nào
+
+#### Scenario: Đặt mật khẩu cho user trong tenant
+- **WHEN** ADMIN gửi newPassword hợp lệ cho user khác chưa xóa thuộc tenant của mình
+- **THEN** trả 200 và áp dụng cùng quy tắc đặt mật khẩu như API của SUPERADMIN
+
+#### Scenario: Tự đặt mật khẩu
+- **WHEN** ADMIN gọi PATCH /api/v1/tenant/users/:id/password với ID của chính mình
+- **THEN** trả 409 và mật khẩu không đổi
+
+#### Scenario: Tạo thêm ADMIN
+- **WHEN** ADMIN tạo user với role_id của role ADMIN
+- **THEN** trả 400 và không tạo user

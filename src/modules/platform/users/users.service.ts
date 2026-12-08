@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { hash } from 'argon2';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { BulkDeleteUsersDto } from './dto/bulk-delete-users.dto.js';
 import { BulkRestoreUsersDto } from './dto/bulk-restore-users.dto.js';
@@ -15,6 +14,7 @@ import { ListUsersQueryDto } from './dto/list-users-query.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserPasswordDto } from './dto/user-password.dto.js';
 import { UserStatusDto } from './dto/user-status.dto.js';
+import type { UserScope } from './utils/user-scope.js';
 import { UsersRepository, type UserRow } from './users.repository.js';
 import { UserErrorCode, userError } from './errors/users-errors.js';
 
@@ -39,7 +39,6 @@ export class UsersService {
   private readonly logger = new Logger(UsersService.name);
   constructor(
     private readonly repository: UsersRepository,
-    private readonly auth: SuperadminAuthService,
     private readonly redis: RedisService,
   ) {}
 
@@ -59,10 +58,9 @@ export class UsersService {
   }
 
   async list(
-    userId: string | undefined,
+    scope: UserScope,
     query: ListUsersQueryDto,
   ): Promise<UserListResult> {
-    await this.auth.authorize(userId, 'users');
     const page = Number(query.page ?? 1),
       limit = Number(query.limit ?? 10);
     const offset = (page - 1) * limit;
@@ -81,7 +79,7 @@ export class UsersService {
       );
     const search = query.search?.trim();
     const version = await this.cacheVersion();
-    const key = `users:list:${version}:${JSON.stringify([page, limit, query.tenant_id ?? null, query.status ?? null, search ?? null])}`;
+    const key = `users:list:${version}:${this.scopeKey(scope)}:${JSON.stringify([page, limit, query.tenant_id ?? null, query.status ?? null, search ?? null])}`;
     const cached = await this.redis.client.get(key);
     if (cached) return JSON.parse(cached) as UserListResult;
     const where: Prisma.usersWhereInput = {
@@ -96,7 +94,12 @@ export class UsersService {
           }
         : {}),
     };
-    const [items, total] = await this.repository.list(page, limit, where);
+    const [items, total] = await this.repository.list(
+      scope,
+      page,
+      limit,
+      where,
+    );
     const totalPages = Math.ceil(total / limit);
     const result = {
       items: items.map((row) => this.detail(row)),
@@ -115,13 +118,12 @@ export class UsersService {
     return result;
   }
 
-  async findOne(userId: string | undefined, id: string) {
-    await this.auth.authorize(userId, 'users');
+  async findOne(scope: UserScope, id: string) {
     const version = await this.cacheVersion();
-    const key = `users:detail:${version}:${id}`;
+    const key = `users:detail:${version}:${this.scopeKey(scope)}:${id}`;
     const cached = await this.redis.client.get(key);
     if (cached) return JSON.parse(cached) as UserDetail;
-    const row = await this.repository.findById(id);
+    const row = await this.repository.findById(scope, id);
     if (!row) throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
     const result = this.detail(row);
     await this.redis.client.set(key, JSON.stringify(result), {
@@ -130,12 +132,11 @@ export class UsersService {
     return result;
   }
 
-  async create(userId: string | undefined, dto: CreateUserDto) {
-    await this.auth.authorize(userId, 'users');
+  async create(scope: UserScope, dto: CreateUserDto) {
     const passwordHash = await hash(dto.password);
     let row: UserRow;
     try {
-      row = await this.repository.create({
+      row = await this.repository.create(scope, {
         name: dto.name,
         email: dto.email,
         tenant_id: dto.tenant_id,
@@ -166,8 +167,7 @@ export class UsersService {
     return this.detail(row);
   }
 
-  async update(userId: string | undefined, id: string, dto: UpdateUserDto) {
-    await this.auth.authorize(userId, 'users');
+  async update(id: string, dto: UpdateUserDto) {
     if (!Object.values(dto).some((v) => v !== undefined))
       throw userError(
         UserErrorCode.EMPTY_UPDATE,
@@ -199,11 +199,10 @@ export class UsersService {
     await this.invalidateCache();
     return this.detail(row);
   }
-  async setStatus(userId: string | undefined, id: string, dto: UserStatusDto) {
-    await this.auth.authorize(userId, 'users');
+  async setStatus(scope: UserScope, id: string, dto: UserStatusDto) {
     let row: UserRow;
     try {
-      row = await this.repository.setStatus(id, dto.status);
+      row = await this.repository.setStatus(scope, id, dto.status);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -226,11 +225,10 @@ export class UsersService {
     await this.invalidateCache();
     return this.detail(row);
   }
-  async delete(userId: string | undefined, id: string) {
-    await this.auth.authorize(userId, 'users');
+  async delete(scope: UserScope, id: string) {
     let row: UserRow;
     try {
-      row = await this.repository.delete(id);
+      row = await this.repository.delete(scope, id);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -253,11 +251,10 @@ export class UsersService {
     await this.invalidateCache();
     return this.detail(row);
   }
-  async bulkDelete(userId: string | undefined, dto: BulkDeleteUsersDto) {
-    await this.auth.authorize(userId, 'users');
+  async bulkDelete(scope: UserScope, dto: BulkDeleteUsersDto) {
     let result: { deletedCount: number };
     try {
-      result = await this.repository.bulkDelete(dto.ids);
+      result = await this.repository.bulkDelete(scope, dto.ids);
     } catch (error) {
       if (error instanceof HttpException) throw error;
       throw new InternalServerErrorException('Unable to delete users.');
@@ -274,11 +271,10 @@ export class UsersService {
     if (result.deletedCount > 0) await this.invalidateCache();
     return result;
   }
-  async bulkRestore(userId: string | undefined, dto: BulkRestoreUsersDto) {
-    await this.auth.authorize(userId, 'users');
+  async bulkRestore(scope: UserScope, dto: BulkRestoreUsersDto) {
     let result: { restoredCount: number };
     try {
-      result = await this.repository.bulkRestore(dto.ids);
+      result = await this.repository.bulkRestore(scope, dto.ids);
     } catch (error) {
       if (error instanceof HttpException) throw error;
       if (
@@ -320,6 +316,11 @@ export class UsersService {
         );
   }
 
+  // Cached reads must never cross scopes.
+  private scopeKey(scope: UserScope): string {
+    return scope === 'platform' ? scope : scope.tenantId;
+  }
+
   private async cacheVersion(): Promise<string> {
     return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
   }
@@ -334,11 +335,10 @@ export class UsersService {
     }
   }
 
-  async restore(userId: string | undefined, id: string) {
-    await this.auth.authorize(userId, 'users');
+  async restore(scope: UserScope, id: string) {
     let row: UserRow;
     try {
-      row = await this.repository.restore(id);
+      row = await this.repository.restore(scope, id);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -361,11 +361,10 @@ export class UsersService {
     await this.invalidateCache();
     return this.detail(row);
   }
-  async password(userId: string | undefined, id: string, dto: UserPasswordDto) {
-    await this.auth.authorize(userId, 'users');
+  async password(scope: UserScope, id: string, dto: UserPasswordDto) {
     const passwordHash = await hash(dto.newPassword);
     try {
-      await this.repository.updatePassword(id, passwordHash);
+      await this.repository.updatePassword(scope, id, passwordHash);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&

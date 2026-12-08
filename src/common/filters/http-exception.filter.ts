@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { Request } from 'express';
+import { AuthorizationErrorCode } from '../../modules/auth/errors/authorization-errors.js';
 
 interface ValidationError {
   field: string;
@@ -71,12 +72,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
           message: this.getErrorMessage(exceptionResponse),
         };
 
+    // Server error codes stay hidden, except the one clients may retry on.
     if (
-      !isServerError &&
       typeof exceptionResponse === 'object' &&
       exceptionResponse !== null &&
       'code' in exceptionResponse &&
-      typeof exceptionResponse.code === 'string'
+      typeof exceptionResponse.code === 'string' &&
+      (!isServerError ||
+        exceptionResponse.code === AuthorizationErrorCode.IDENTITY_UNAVAILABLE)
     ) {
       responseBody.code = exceptionResponse.code;
     }

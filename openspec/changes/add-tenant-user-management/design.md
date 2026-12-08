@@ -14,20 +14,20 @@ Xem proposal.md về mục đích và hai spec trong specs/ về hợp đồng. 
 
 ### Tenant cố định cho mọi role
 
-SUPERADMIN không được chuyển user sang tenant khác, áp dụng cho ADMIN, EDITOR, role tùy chỉnh và role null, kể cả tài khoản từng là ADMIN rồi được hạ xuống EDITOR. Quy tắc dựa trên quan hệ user–tenant cố định sau khi tạo, không dựa vào role hiện tại hoặc lịch sử role; không cần thêm cờ từng là ADMIN. Các thao tác cập nhật, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn/hàng loạt phải giữ tenant_id.
+SUPERADMIN không được chuyển user sang tenant khác, áp dụng cho ADMIN, EDITOR, role tùy chỉnh và role null. Các thao tác đổi tên, đổi trạng thái, đặt mật khẩu, xóa và khôi phục đơn/hàng loạt phải giữ tenant_id.
 
-Xóa hẳn endpoint PATCH /api/v1/users/:id khỏi controller và Swagger. Mọi request đến route này trả 404, không ghi dữ liệu hay dọn cache, bất kể body, role hoặc trạng thái. Form chi tiết chỉ xem, khóa mọi trường và không có nút lưu; form tạo vẫn cho nhập dữ liệu. Endpoint trạng thái và mật khẩu riêng vẫn được giữ.
+PATCH /api/v1/users/:id chỉ nhận name. role_id, role, email, tenant_id, status và field lạ bị từ chối với 400, nên SUPERADMIN không đổi được role của bất kỳ user nào sau khi tạo. User DELETED trả 409.
 
 ### 1. Hợp đồng API và các mặc định kỹ thuật
 
-Tái sử dụng SuperadminAuthService.authorize trên mọi route; query tài khoản thực tế trước khi truy cập dữ liệu. Tất cả truy vấn user đều giới hạn tenant_id khác null và role không phải SUPERADMIN; tài khoản role null có tenant vẫn nằm trong phạm vi. Không cung cấp API sửa tên hoặc role trong module này sau khi tạo.
+Các route /users dùng @Roles('SUPERADMIN') của guard phân quyền dùng chung (change add-api-authorization); route cho ADMIN xem mục 6. Tất cả truy vấn user đều giới hạn tenant_id khác null và role không phải SUPERADMIN; tài khoản role null có tenant vẫn nằm trong phạm vi. Sau khi tạo chỉ sửa được tên; không có API đổi role.
 
 | Phương thức | Đường dẫn dưới /api/v1 | Nội dung |
 | --- | --- | --- |
 | POST | /users | name, email, password, tenant_id, role_id (UUID); mặc định ACTIVE |
-| GET | /users | page, limit, search, status, tenant_id, created_from/to, updated_from/to |
+| GET | /users | page, limit, search, status, tenant_id |
 | GET | /users/:id | Chi tiết, gồm user DELETED |
-| PATCH | /users/:id | Đã xóa; request trả 404 |
+| PATCH | /users/:id | name |
 | PATCH | /users/:id/status | status ACTIVE hoặc INACTIVE |
 | DELETE | /users/:id | Xóa mềm |
 | POST | /users/bulk-delete | ids: mảng 1–100 UUID không trùng nhau; xóa mềm nguyên tử |
@@ -36,9 +36,9 @@ Tái sử dụng SuperadminAuthService.authorize trên mọi route; query tài k
 | PATCH | /users/:id/password | newPassword |
 | GET | /tenants/active | limit, cursor; chỉ tenant ACTIVE |
 
-Các tên trường, user tạo mới ACTIVE, độ dài mật khẩu 10–128 và ngày lọc theo Asia/Ho_Chi_Minh là mặc định thiết kế để hợp đồng đủ cụ thể; độ dài lấy từ validation auth hiện tại (mô tả Swagger auth có chỗ ghi 12 nhưng validator là 10). Không sửa validator auth trong change này.
+Các tên trường, user tạo mới ACTIVE, độ dài mật khẩu 10–128 là mặc định thiết kế để hợp đồng đủ cụ thể; độ dài lấy từ validation auth hiện tại (mô tả Swagger auth có chỗ ghi 12 nhưng validator là 10). Không sửa validator auth trong change này.
 
-DTO tạo user phải từ chối field lạ và UUID sai, chuẩn hóa tên/email theo schema. Không công bố endpoint cập nhật thông tin user. Response chỉ map trường công khai, không serialize password_hash. 400 cho sai input tại các endpoint còn lại; 404 cho route đã xóa hoặc tài nguyên không tồn tại/ngoài phạm vi; 409 cho trùng email, trạng thái, hạn mức hoặc ADMIN xung đột.
+DTO tạo user phải từ chối field lạ và UUID sai, chuẩn hóa tên/email theo schema. Response chỉ map trường công khai, không serialize password_hash. 400 cho sai input tại các endpoint còn lại; 404 cho tài nguyên không tồn tại/ngoài phạm vi; 409 cho trùng email, trạng thái, hạn mức hoặc ADMIN xung đột.
 
 Body POST /api/v1/users bắt buộc name, email, password, tenant_id và role_id. role_id là UUID, được chuẩn hóa chữ thường như tenant_id; thiếu, null hoặc sai UUID trả 400. Field role cũ, confirmPassword và field lạ đều trả 400, kể cả khi đã gửi role_id hợp lệ. confirmPassword chỉ dùng tại giao diện. Trim name, trim và hạ chữ email, mật khẩu giữ nguyên với độ dài 10–128 ký tự. Ví dụ: { "name": "Nguyễn Văn An", "email": "an@example.com", "password": "MatKhauMau123!", "tenant_id": "550e8400-e29b-41d4-a716-446655440000", "role_id": "550e8400-e29b-41d4-a716-446655440001" }; các UUID chỉ minh họa, role_id thực tế lấy từ database.
 
@@ -48,7 +48,7 @@ Phạm vi chỉnh body hiện tại chỉ thay field role thành role_id; giữ 
 
 Việc đổi payload phía frontend theo role_id sẽ được mô tả trong frontend/openspec riêng; các tham chiếu form/createPayload chỉ dùng để phối hợp hợp đồng, không mở rộng phạm vi triển khai của backend change này. Tái sử dụng API cursor role đã có của Tenant RBAC, không thêm hoặc đổi hợp đồng endpoint cursor trong change này.
 
-Theo quyết định mới, không còn PATCH /api/v1/users/:id. Frontend bỏ lời gọi service cập nhật, khóa toàn bộ trường của user hiện hữu và chỉ hiển thị chi tiết. Tạo user, đổi trạng thái, đặt mật khẩu, xóa và khôi phục giữ endpoint riêng.
+Frontend chỉ cho sửa trường tên của user hiện hữu; role và các trường còn lại bị khóa.
 
 ### 2. Ràng buộc và xử lý đồng thời
 
@@ -80,12 +80,11 @@ Trong cùng transaction, kiểm tra điều kiện tiếp nhận và ADMIN ACTIV
 
 Thành công trả 200 với envelope data { restoredCount: N }; dọn cache identity mọi ID sau commit, tiếp tục khi Redis lỗi và giữ giới hạn TTL 60 giây hiện có. Các lỗi nội bộ không chứa thông tin ghi dữ liệu trong response/log.
 
-### 3. Danh sách user và ngày lọc
+### 3. Danh sách user
 
+Dùng cùng where cho items/count; search là OR name/email contains không phân biệt hoa thường, kết hợp AND với status và tenant. Mặc định loại DELETED. Dùng orderBy created_at desc, id desc và phân trang offset giống module tenants.
 
-Dùng cùng where cho items/count; search là OR name/email contains không phân biệt hoa thường, kết hợp AND với status, tenant và các khoảng ngày. Mặc định loại DELETED. Dùng orderBy created_at desc, id desc và phân trang offset giống module tenants.
-
-Ngày nhận YYYY-MM-DD, kiểm tra ngày lịch thực; chuyển đầu ngày giờ Việt Nam sang UTC, dùng gte cho cận đầu và lt đầu ngày kế tiếp cho cận cuối. Không dùng 23:59:59.999 vì database có microsecond. Giữ tên trường createdAt/updatedAt như API hiện có, còn tên cột database vẫn snake_case. Thêm index phục vụ tenant/status và created_at/id; không thêm công cụ tìm kiếm hoặc thư viện mới ở giai đoạn này.
+Giữ tên trường createdAt/updatedAt như API hiện có, còn tên cột database vẫn snake_case. Thêm index phục vụ tenant/status và created_at/id; không thêm công cụ tìm kiếm hoặc thư viện mới ở giai đoạn này.
 
 ### 4. Cursor tenant ACTIVE
 
@@ -100,6 +99,40 @@ Không cache endpoint cursor ban đầu để lọc ACTIVE theo trạng thái hi
 Đặt mật khẩu trực tiếp bằng argon2 như auth; không cần mật khẩu cũ, không trả mật khẩu, không lưu vào log, không đổi status. DELETED phải khôi phục trước khi sửa mật khẩu. Không sửa cơ chế reset token/email hiện tại và không thêm cưỡng bức đăng xuất mọi session; mật khẩu mới tác động lần đăng nhập tiếp theo, session hiện hữu tiếp tục theo chính sách hiện tại. Đây là giới hạn vận hành cần nêu trong tài liệu API.
 
 Sau thay đổi name/status, xóa mềm hoặc khôi phục, xóa auth:identity:<userId> sau commit để lần /me kế tiếp đọc lại dữ liệu. Không tạo cache danh sách user mới. Lỗi Redis sau commit không được báo như thể database đã rollback: ghi nhận lỗi không chứa thông tin nhạy cảm và cho cache cũ hết hạn tối đa 60 giây theo chính sách hiện tại; việc ghi user vẫn thành công. Không hứa thu hồi tức thời các session hoặc request đã đang chạy.
+
+### 6. API cho ADMIN và phạm vi tenant bắt buộc
+
+Tách ở tầng API, dùng chung logic. users.controller.ts có hai controller như tenant-rbac: UsersController (/users, @Roles('SUPERADMIN'), giữ nguyên hợp đồng) và TenantUsersController (/tenant/users, @Roles('ADMIN')). users.service.ts và users.repository.ts dùng chung. Không tách thành hai module vì khóa transaction, hạn mức, ADMIN ACTIVE duy nhất và dọn cache giống nhau; sao chép sẽ làm hai nơi lệch nhau.
+
+| Phương thức | Đường dẫn dưới /api/v1 | Nội dung |
+| --- | --- | --- |
+| POST | /tenant/users | name, email, password, role_id |
+| GET | /tenant/users | page, limit, search, status |
+| GET | /tenant/users/:id | Chi tiết, gồm user DELETED |
+| PATCH | /tenant/users/:id/status | status ACTIVE hoặc INACTIVE |
+| DELETE | /tenant/users/:id | Xóa mềm |
+| POST | /tenant/users/:id/restore | DELETED về ACTIVE |
+| PATCH | /tenant/users/:id/password | newPassword |
+| POST | /tenant/users/bulk-delete | ids: 1–100 UUID không trùng |
+| POST | /tenant/users/bulk-restore | ids: 1–100 UUID không trùng |
+
+DTO tạo và DTO danh sách của ADMIN là file riêng, không có tenant_id, nên gửi tenant_id bị 400 bởi validation hiện có. Không có PATCH /tenant/users/:id. Các DTO còn lại dùng chung.
+
+Controller của ADMIN lấy tenantId và id người gọi từ identity do guard đã nạp: guard gắn identity vào request và một param decorator trong auth/decorators đọc ra (phần mà add-api-authorization để lại đến khi có module cần). Không đọc session.tenantId.
+
+Repository nhận phạm vi là tham số bắt buộc (toàn platform hoặc một tenantId), không có giá trị mặc định, để lời gọi quên phạm vi bị lỗi biên dịch. Với phạm vi tenant, điều kiện tenant_id được AND vào mọi truy vấn: danh sách, đếm, chi tiết, đọc trước và sau khóa, khóa batch. Bộ lọc của client không thể ghi đè. User ngoài tenant được coi là không tồn tại (404); batch có một ID như vậy thì 404 cả batch.
+
+Riêng GET danh sách và chi tiết của ADMIN loại thêm tài khoản có role ADMIN (kể cả chính người gọi); role null và role tùy chỉnh vẫn hiện. Người gọi xem thông tin của mình qua /auth/me. Các route ghi cũng coi tài khoản ADMIN khác là không tồn tại (404, bulk không ghi gì), chỉ SUPERADMIN quản lý được; tài khoản của chính người gọi vẫn trong phạm vi ghi để trả 409 theo giới hạn tự thao tác.
+
+Cache danh sách và chi tiết hiện có (TTL một giờ, theo users:cache:version) MUST chứa phạm vi trong key. Key chi tiết hiện chỉ có id; nếu giữ nguyên, ADMIN có thể đọc user tenant khác mà SUPERADMIN vừa làm nóng cache.
+
+Các giới hạn riêng của ADMIN, kiểm tra ở service/repository dùng chung theo phạm vi tenant:
+
+- Không tự chuyển INACTIVE, tự xóa, kể cả khi ID của mình nằm trong bulk-delete (409, USER_SELF_ACTION_NOT_ALLOWED, rollback cả batch). Thứ tự: 404 ngoài phạm vi trước, rồi đến tự thao tác, rồi trạng thái.
+- Không đặt mật khẩu của chính mình qua PATCH /tenant/users/:id/password (409, USER_SELF_ACTION_NOT_ALLOWED), vì route này không hỏi mật khẩu cũ; ADMIN đổi mật khẩu của mình qua /auth/update-password. Đặt mật khẩu cho user khác trong tenant được phép.
+- Không tạo user với role ADMIN (400, USER_ADMIN_ROLE_NOT_ALLOWED). SUPERADMIN vẫn bị chặn như cũ cho cả hai phạm vi.
+
+Điều kiện tiếp nhận, hạn mức và ADMIN ACTIVE duy nhất áp dụng cho ADMIN như với SUPERADMIN. SUPERADMIN gọi /tenant/users nhận 403; ADMIN gọi /users và /tenants/active nhận 403.
 
 ## Rủi ro / Đánh đổi
 

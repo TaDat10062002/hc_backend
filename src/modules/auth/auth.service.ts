@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { authError, AuthErrorCode } from './errors/auth-errors.js';
+import { identityUnavailableError } from './errors/authorization-errors.js';
 import { hash, verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';
@@ -9,10 +10,16 @@ const IDENTITY_CACHE_TTL_SECONDS = 60;
 
 interface SessionContext {
   session?: Session & Partial<SessionData>;
+  // Set when identity was read from the database during this request.
+  identityRefreshed?: boolean;
 }
+
+export type Identity = Awaited<ReturnType<AuthService['currentUser']>>;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly repository: AuthRepository,
     private readonly redis: RedisService,
@@ -54,23 +61,46 @@ export class AuthService {
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
     const session = context.session;
-    const key = `auth:identity:${session.userId}`;
-    const cached = await this.redis.client.get(key);
-    let identity: Awaited<ReturnType<AuthService['currentUser']>>;
-    if (cached) {
-      identity = JSON.parse(cached);
-      return identity;
-    }
-    identity = await this.currentUser(session.userId!);
-    await this.redis.client.set(key, JSON.stringify(identity), {
-      EX: IDENTITY_CACHE_TTL_SECONDS,
-    });
+    const identity = await this.resolveIdentity(session.userId!, context);
+    // The guard may have refreshed the cache earlier in this same request.
+    if (!context.identityRefreshed) return identity;
     session.tenantId = identity.tenantId;
     session.role = identity.role;
     session.permissions = identity.permissions;
     await new Promise<void>((resolve, reject) => {
       session.save((error) => (error ? reject(error) : resolve()));
     });
+    return identity;
+  }
+
+  async resolveIdentity(
+    userId: string,
+    context?: SessionContext,
+  ): Promise<Identity> {
+    const key = `auth:identity:${userId}`;
+    try {
+      const cached = await this.redis.client.get(key);
+      if (cached) return JSON.parse(cached) as Identity;
+    } catch {
+      this.logger.warn('Unable to read the identity cache.');
+    }
+
+    let identity: Identity;
+    try {
+      identity = await this.currentUser(userId);
+    } catch (error) {
+      if (error instanceof UnauthorizedException) throw error;
+      throw identityUnavailableError(error);
+    }
+    if (context) context.identityRefreshed = true;
+
+    try {
+      await this.redis.client.set(key, JSON.stringify(identity), {
+        EX: IDENTITY_CACHE_TTL_SECONDS,
+      });
+    } catch {
+      this.logger.warn('Unable to write the identity cache.');
+    }
     return identity;
   }
 

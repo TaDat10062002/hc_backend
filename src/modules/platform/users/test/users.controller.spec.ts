@@ -6,7 +6,7 @@ import { verify } from 'argon2';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
-import { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
+import { authorizationFromUserRow } from '../../../auth/test/authorization-test.providers.js';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import { RedisService } from '../../../../infrastructure/redis/redis.service.js';
@@ -71,7 +71,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       controllers: [UsersController],
       providers: [
         UsersService,
-        SuperadminAuthService,
+        ...authorizationFromUserRow(identity),
         { provide: UsersRepository, useValue: repository },
         { provide: RedisService, useValue: { client: { del, get, set, incr } } },
         {
@@ -165,7 +165,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
         await api().post('/api/v1/users').set('x-session', 'yes').send(create).expect(201);
         break;
       case 'update':
-        await app.get(UsersService).update(id, id, { name: 'New name' });
+        await app.get(UsersService).update(id, { name: 'New name' });
         break;
       case 'delete':
         await api().delete(`/api/v1/users/${id}`).set('x-session', 'yes').expect(200);
@@ -192,7 +192,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
   it('keeps read cache on failed writes and batches that change nothing', async () => {
     await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
     repository.update.mockRejectedValueOnce(new Error('write failed'));
-    await expect(app.get(UsersService).update(id, id, { name: 'New' })).rejects.toThrow('Unable to save user.');
+    await expect(app.get(UsersService).update(id, { name: 'New' })).rejects.toThrow('Unable to save user.');
     repository.bulkDelete.mockResolvedValue({ deletedCount: 0 });
     repository.bulkRestore.mockResolvedValue({ restoredCount: 0 });
     for (const action of ['bulk-delete', 'bulk-restore']) {
@@ -207,7 +207,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     incr.mockRejectedValueOnce(new Error('private redis connection details'));
     try {
-      await expect(app.get(UsersService).update(id, id, { name: 'New' })).resolves.toMatchObject({ id });
+      await expect(app.get(UsersService).update(id, { name: 'New' })).resolves.toMatchObject({ id });
       expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('one hour'));
       expect(JSON.stringify(warn.mock.calls)).not.toContain('private redis');
@@ -303,7 +303,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
         search: ' An ',
       })
       .expect(200);
-    expect(repository.list).toHaveBeenCalledWith(2, 5, {
+    expect(repository.list).toHaveBeenCalledWith('platform', 2, 5, {
       status: 'DELETED',
       tenant_id: tenant,
       OR: [
@@ -334,10 +334,6 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     { tenant_id: 'bad' },
     { status: 'UNKNOWN' },
     { unknown: 'x' },
-    { created_from: '2026-11-20' },
-    { created_to: '2026-11-20' },
-    { updated_from: '2026-11-20' },
-    { updated_to: '2026-11-20' },
   ])('rejects bad list query %j', async (query) => {
     await api()
       .get('/api/v1/users')
@@ -349,7 +345,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
 
   it('defaults to page 1, 10 items and excludes DELETED', async () => {
     await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
-    expect(repository.list).toHaveBeenCalledWith(1, 10, {
+    expect(repository.list).toHaveBeenCalledWith('platform', 1, 10, {
       status: { not: 'DELETED' },
     });
   });
@@ -360,7 +356,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .set('x-session', 'yes')
       .send(create)
       .expect(201);
-    const op = repository.create.mock.calls[0][0];
+    const op = repository.create.mock.calls[0][1];
     expect(op).toMatchObject({
       name: 'An',
       email: 'an@example.com',
@@ -424,7 +420,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     const password = '  valid password  ';
     await api().post('/api/v1/users').set('x-session', 'yes')
       .send({ ...create, role_id: roleId.toUpperCase(), tenant_id: tenantId.toUpperCase(), password }).expect(201);
-    const persisted = repository.create.mock.lastCall?.[0];
+    const persisted = repository.create.mock.lastCall?.[1];
     expect(persisted).toMatchObject({ role_id: roleId, tenant_id: tenantId });
     expect(await verify(persisted.password_hash, password)).toBe(true);
   });
@@ -433,8 +429,8 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     {},
     { name: null },
     { name: '  ' },
-    { role_id: 'EDITOR' },
-    { role_id: null },
+    { role_id: '55555555-5555-4555-8555-555555555555' },
+    { name: 'New', role_id: '55555555-5555-4555-8555-555555555555' },
     { email: 'new@example.com' },
     { role: 'ADMIN' },
     { tenant_id: target },
@@ -449,14 +445,14 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     expect(del).not.toHaveBeenCalled();
   });
 
-  it('passes only name and role_id to the update', async () => {
+  it('passes only the trimmed name to the update', async () => {
     repository.update.mockResolvedValue(row());
     await api()
       .patch(`/api/v1/users/${id}`)
       .set('x-session', 'yes')
-      .send({ name: ' New ', role_id: roleId.toUpperCase() })
+      .send({ name: ' New ' })
       .expect(200);
-    expect(repository.update).toHaveBeenCalledWith(id, { name: 'New', role_id: roleId });
+    expect(repository.update).toHaveBeenCalledWith(id, { name: 'New' });
     expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
   });
 
@@ -559,7 +555,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .send({ newPassword: 'new-password' })
       .expect(200);
     expect(response.body.data).toEqual({ success: true });
-    const saved = repository.updatePassword.mock.lastCall?.[1];
+    const saved = repository.updatePassword.mock.lastCall?.[2];
     expect(await verify(saved, 'new-password')).toBe(true);
     expect(await verify(saved, create.password)).toBe(false);
     expect(del).toHaveBeenCalledTimes(4);

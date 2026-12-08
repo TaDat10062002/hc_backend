@@ -11,7 +11,7 @@ import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { Prisma } from '../../../../generated/prisma/client.js';
-import { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
+import { authorizationFromUserRow } from '../../../auth/test/authorization-test.providers.js';
 import { RedisService } from '../../../../infrastructure/redis/redis.service.js';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
@@ -83,7 +83,7 @@ describe('Packages API', () => {
           provide: PrismaService,
           useValue: { users: { findUnique: repository.findUserRole } },
         },
-        SuperadminAuthService,
+        ...authorizationFromUserRow(repository.findUserRole),
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
       ],
     }).compile();
@@ -480,7 +480,8 @@ describe('Packages API', () => {
       expect(response.body).toEqual({
         success: false,
         data: null,
-        message: 'Sign in to manage packages.',
+        message: 'Session is invalid',
+        code: 'AUTH_INVALID_SESSION',
       });
     }
     repository.findUserRole.mockResolvedValue(null);
@@ -489,7 +490,8 @@ describe('Packages API', () => {
       expect(response.body).toEqual({
         success: false,
         data: null,
-        message: 'Your session is no longer valid. Please sign in again.',
+        message: 'Session is invalid',
+        code: 'AUTH_INVALID_SESSION',
       });
     }
     repository.findUserRole.mockResolvedValue({
@@ -501,7 +503,8 @@ describe('Packages API', () => {
       expect(response.body).toEqual({
         success: false,
         data: null,
-        message: 'Your account is inactive. Please contact an administrator.',
+        message: 'Session is invalid',
+        code: 'AUTH_INVALID_SESSION',
       });
     }
     for (const role of [null, { code: 'ADMIN' }]) {
@@ -514,7 +517,8 @@ describe('Packages API', () => {
         expect(response.body).toEqual({
           success: false,
           data: null,
-          message: 'Only SUPERADMIN accounts can manage packages.',
+          message: 'You do not have the role required for this action',
+          code: 'AUTHZ_ROLE_REQUIRED',
         });
       }
     }
@@ -794,14 +798,14 @@ describe('Packages API', () => {
   it('caches list queries and package details for one hour', async () => {
     const service = app.get(PackagesService);
     const query = { page: '1', limit: '10', search: 'pro' };
-    await service.list('user-1', query);
-    await service.list('user-1', query);
+    await service.list(query);
+    await service.list(query);
     expect(repository.list).toHaveBeenCalledOnce();
-    await service.list('user-1', { ...query, search: 'premium' });
+    await service.list({ ...query, search: 'premium' });
     expect(repository.list).toHaveBeenCalledTimes(2);
 
-    await service.findOne('user-1', id);
-    await service.findOne('user-1', id);
+    await service.findOne(id);
+    await service.findOne(id);
     expect(repository.findById).toHaveBeenCalledOnce();
     expect(redis.client.set).toHaveBeenCalledTimes(3);
     for (const [, , options] of redis.client.set.mock.calls)
@@ -811,21 +815,21 @@ describe('Packages API', () => {
   it('invalidates list and detail caches after every successful write', async () => {
     const service = app.get(PackagesService);
     const query = { search: 'pro' };
-    await service.list('user-1', query);
-    await service.findOne('user-1', id);
+    await service.list(query);
+    await service.findOne(id);
 
     const writes = [
-      () => service.create('user-1', validCreate),
-      () => service.update('user-1', id, validCreate),
-      () => service.updateStatus('user-1', id, { status: 'INACTIVE' as const }),
-      () => service.delete('user-1', id),
+      () => service.create(validCreate),
+      () => service.update(id, validCreate),
+      () => service.updateStatus(id, { status: 'INACTIVE' as const }),
+      () => service.delete(id),
     ];
     for (const write of writes) {
       const listCalls = repository.list.mock.calls.length;
       const detailCalls = repository.findById.mock.calls.length;
       await write();
-      await service.list('user-1', query);
-      await service.findOne('user-1', id);
+      await service.list(query);
+      await service.findOne(id);
       expect(repository.list).toHaveBeenCalledTimes(listCalls + 1);
       expect(repository.findById).toHaveBeenCalledTimes(detailCalls + 1);
     }
@@ -1180,7 +1184,7 @@ describe('Packages API', () => {
       { selectedIds: ['invalid'] },
       { selectedIds: [id], extra: true },
     ]) {
-      await authed().delete('/api/v1/packages/bulk').send(body).expect(400);
+      await authed().delete('/api/v1/packages/bulk').send(body).set('x-test-session', '1').expect(400);
     }
     expect(repository.deleteInactiveMany).toHaveBeenCalledTimes(1);
 

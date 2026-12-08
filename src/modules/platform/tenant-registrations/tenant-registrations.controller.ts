@@ -10,9 +10,7 @@ import {
   Post,
   Put,
   Query,
-  Req,
 } from '@nestjs/common';
-import type { Request } from 'express';
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -34,6 +32,8 @@ import { ListTenantRegistrationsQueryDto } from './dto/list-tenant-registrations
 import { UpdateTenantRegistrationDto } from './dto/update-tenant-registration.dto.js';
 import { UpgradeTenantRegistrationDto } from './dto/upgrade-tenant-registration.dto.js';
 import { TenantRegistrationsService } from './tenant-registrations.service.js';
+import { Roles } from '../../auth/decorators/roles.decorator.js';
+import { ApiAuthorizationResponses } from '../../auth/decorators/api-authorization-responses.decorator.js';
 
 const registrationExample = {
   id: '33333333-3333-4333-8333-333333333333',
@@ -58,6 +58,8 @@ const response = (message: string, data: unknown) => ({
 });
 
 @Controller('tenant-registrations')
+@Roles('SUPERADMIN')
+@ApiAuthorizationResponses()
 @ApiTags('Superadmin - Tenant registrations')
 @ApiCookieAuth('helpcenter.sid')
 @ApiUnauthorizedResponse({
@@ -89,16 +91,10 @@ export class TenantRegistrationsController {
   @ApiConflictResponse({ description: 'Invalid source status or package.' })
   @ResponseMessage('Tenant registration package changed successfully')
   upgrade(
-    @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpgradeTenantRegistrationDto,
   ) {
-    return this.registrations.changePackage(
-      request.session?.userId,
-      id,
-      'HC_PRO',
-      dto,
-    );
+    return this.registrations.changePackage(id, 'HC_PRO', dto);
   }
 
   @Post(':id/downgrade')
@@ -118,12 +114,8 @@ export class TenantRegistrationsController {
     description: 'Invalid source status/package or user limit exceeded.',
   })
   @ResponseMessage('Tenant registration package changed successfully')
-  downgrade(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.registrations.changePackage(
-      request.session?.userId,
-      id,
-      'HC_FREE',
-    );
+  downgrade(@Param('id', ParseUUIDPipe) id: string) {
+    return this.registrations.changePackage(id, 'HC_FREE');
   }
 
   @Post()
@@ -140,8 +132,8 @@ export class TenantRegistrationsController {
   })
   @ApiConflictResponse({ description: 'Tenant already has a registration.' })
   @ResponseMessage('Tenant registration created successfully')
-  create(@Req() request: Request, @Body() dto: CreateTenantRegistrationDto) {
-    return this.registrations.create(request.session?.userId, dto);
+  create(@Body() dto: CreateTenantRegistrationDto) {
+    return this.registrations.create(dto);
   }
 
   @Get()
@@ -163,11 +155,8 @@ export class TenantRegistrationsController {
   })
   @ApiBadRequestResponse({ description: 'Invalid query.' })
   @ResponseMessage('Tenant registrations retrieved successfully')
-  list(
-    @Req() request: Request,
-    @Query() query: ListTenantRegistrationsQueryDto,
-  ) {
-    return this.registrations.list(request.session?.userId, query);
+  list(@Query() query: ListTenantRegistrationsQueryDto) {
+    return this.registrations.list(query);
   }
 
   @Delete('bulk')
@@ -185,11 +174,8 @@ export class TenantRegistrationsController {
   })
   @ApiBadRequestResponse({ description: 'Invalid selectedIds.' })
   @ResponseMessage('Tenant registrations deleted successfully')
-  deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
-    return this.registrations.deleteMany(
-      request.session?.userId,
-      dto.selectedIds,
-    );
+  deleteMany(@Body() dto: BulkDeleteDto) {
+    return this.registrations.deleteMany(dto.selectedIds);
   }
 
   @Get(':id')
@@ -202,8 +188,8 @@ export class TenantRegistrationsController {
   })
   @ApiNotFoundResponse({ description: 'Tenant registration not found.' })
   @ResponseMessage('Tenant registration retrieved successfully')
-  findOne(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.registrations.findOne(request.session?.userId, id);
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.registrations.findOne(id);
   }
 
   @Post(':id/active')
@@ -252,11 +238,10 @@ export class TenantRegistrationsController {
   })
   @ResponseMessage('Tenant registration activated successfully')
   activate(
-    @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ActivateTenantRegistrationDto,
   ) {
-    return this.registrations.activate(request.session?.userId, id, dto);
+    return this.registrations.activate(id, dto);
   }
 
   @Put(':id')
@@ -275,11 +260,10 @@ export class TenantRegistrationsController {
   })
   @ResponseMessage('Tenant registration updated successfully')
   update(
-    @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateTenantRegistrationDto,
   ) {
-    return this.registrations.update(request.session?.userId, id, dto);
+    return this.registrations.update(id, dto);
   }
 
   @Delete(':id')
@@ -295,7 +279,7 @@ export class TenantRegistrationsController {
     description: 'Only PENDING registrations can be deleted.',
   })
   @ResponseMessage('Tenant registration deleted successfully')
-  delete(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.registrations.delete(request.session?.userId, id);
+  delete(@Param('id', ParseUUIDPipe) id: string) {
+    return this.registrations.delete(id);
   }
 }

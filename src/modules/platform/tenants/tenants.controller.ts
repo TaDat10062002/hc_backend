@@ -10,9 +10,7 @@ import {
   Post,
   Put,
   Query,
-  Req,
 } from '@nestjs/common';
-import type { Request } from 'express';
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -34,6 +32,8 @@ import { ListActiveTenantsQueryDto } from './dto/list-active-tenants-query.dto.j
 import { UpdateTenantDto } from './dto/update-tenant.dto.js';
 import { UpdateTenantStatusDto } from './dto/update-tenant-status.dto.js';
 import { TenantsService } from './tenants.service.js';
+import { Roles } from '../../auth/decorators/roles.decorator.js';
+import { ApiAuthorizationResponses } from '../../auth/decorators/api-authorization-responses.decorator.js';
 
 const tenantExample = {
   id: '22222222-2222-4222-8222-222222222222',
@@ -49,6 +49,8 @@ const response = (message: string, data: unknown) => ({
 });
 
 @Controller('tenants')
+@Roles('SUPERADMIN')
+@ApiAuthorizationResponses()
 @ApiTags('Superadmin - Tenants')
 @ApiCookieAuth('helpcenter.sid')
 @ApiUnauthorizedResponse({
@@ -84,8 +86,8 @@ export class TenantsController {
       'Email or slug already belongs to a tenant, including a deleted one.',
   })
   @ResponseMessage('Tenant created successfully')
-  create(@Req() request: Request, @Body() dto: CreateTenantDto) {
-    return this.tenants.create(request.session?.userId, dto);
+  create(@Body() dto: CreateTenantDto) {
+    return this.tenants.create(dto);
   }
 
   @Get()
@@ -109,8 +111,8 @@ export class TenantsController {
   })
   @ApiBadRequestResponse({ description: 'Invalid query.' })
   @ResponseMessage('Tenants retrieved successfully')
-  list(@Req() request: Request, @Query() query: ListTenantsQueryDto) {
-    return this.tenants.list(request.session?.userId, query);
+  list(@Query() query: ListTenantsQueryDto) {
+    return this.tenants.list(query);
   }
 
   @Get('active')
@@ -130,11 +132,8 @@ export class TenantsController {
     description: 'Invalid cursor, unsupported query, or limit outside 1–100.',
   })
   @ResponseMessage('Active tenants retrieved successfully')
-  listActive(
-    @Req() request: Request,
-    @Query() query: ListActiveTenantsQueryDto,
-  ) {
-    return this.tenants.listActive(request.session?.userId, query);
+  listActive(@Query() query: ListActiveTenantsQueryDto) {
+    return this.tenants.listActive(query);
   }
 
   @Get(':id')
@@ -145,8 +144,8 @@ export class TenantsController {
   })
   @ApiNotFoundResponse({ description: 'Tenant not found.' })
   @ResponseMessage('Tenant retrieved successfully')
-  findOne(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.tenants.findOne(request.session?.userId, id);
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.tenants.findOne(id);
   }
 
   @Put(':id')
@@ -175,12 +174,8 @@ export class TenantsController {
     description: 'Tenant is deleted or email or slug is already used.',
   })
   @ResponseMessage('Tenant updated successfully')
-  update(
-    @Req() request: Request,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: UpdateTenantDto,
-  ) {
-    return this.tenants.update(request.session?.userId, id, dto);
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateTenantDto) {
+    return this.tenants.update(id, dto);
   }
 
   @Patch(':id/status')
@@ -200,11 +195,10 @@ export class TenantsController {
   @ApiConflictResponse({ description: 'Tenant is deleted.' })
   @ResponseMessage('Tenant status updated successfully')
   updateStatus(
-    @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateTenantStatusDto,
   ) {
-    return this.tenants.updateStatus(request.session?.userId, id, dto);
+    return this.tenants.updateStatus(id, dto);
   }
 
   @Delete('bulk')
@@ -220,8 +214,8 @@ export class TenantsController {
   })
   @ApiBadRequestResponse({ description: 'Invalid selectedIds.' })
   @ResponseMessage('Tenants deleted successfully')
-  deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
-    return this.tenants.deleteMany(request.session?.userId, dto.selectedIds);
+  deleteMany(@Body() dto: BulkDeleteDto) {
+    return this.tenants.deleteMany(dto.selectedIds);
   }
 
   @Delete(':id')
@@ -239,8 +233,8 @@ export class TenantsController {
   @ApiNotFoundResponse({ description: 'Tenant not found.' })
   @ApiConflictResponse({ description: 'Tenant is already deleted.' })
   @ResponseMessage('Tenant deleted successfully')
-  delete(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.tenants.delete(request.session?.userId, id);
+  delete(@Param('id', ParseUUIDPipe) id: string) {
+    return this.tenants.delete(id);
   }
 
   @Post(':id/restore')
@@ -256,7 +250,7 @@ export class TenantsController {
   @ApiNotFoundResponse({ description: 'Tenant not found.' })
   @ApiConflictResponse({ description: 'Tenant is not deleted.' })
   @ResponseMessage('Tenant restored successfully')
-  restore(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.tenants.restore(request.session?.userId, id);
+  restore(@Param('id', ParseUUIDPipe) id: string) {
+    return this.tenants.restore(id);
   }
 }

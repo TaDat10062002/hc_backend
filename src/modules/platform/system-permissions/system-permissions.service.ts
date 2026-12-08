@@ -1,8 +1,4 @@
-import {
-  ForbiddenException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { SystemPermissionsRepository } from './system-permissions.repository.js';
 
@@ -24,25 +20,7 @@ export class SystemPermissionsService {
     private readonly redis: RedisService,
   ) {}
 
-  async findAll(userId?: string): Promise<CatalogItem[]> {
-    if (!userId)
-      throw new UnauthorizedException(
-        'Sign in to view the system permission catalog.',
-      );
-    const user = await this.repository.findUserRole(userId);
-    if (!user)
-      throw new UnauthorizedException(
-        'Your session is no longer valid. Please sign in again.',
-      );
-    if (user.status !== 'ACTIVE')
-      throw new UnauthorizedException(
-        'Your account is inactive. Please contact an administrator.',
-      );
-    if (user.roles?.code !== 'SUPERADMIN')
-      throw new ForbiddenException(
-        'Only SUPERADMIN accounts can view the system permission catalog.',
-      );
-
+  async findAll(): Promise<CatalogItem[]> {
     const cached = await this.redis.client.get(CATALOG_CACHE_KEY);
     if (cached)
       return (JSON.parse(cached) as { permissions: CatalogItem[] }).permissions;

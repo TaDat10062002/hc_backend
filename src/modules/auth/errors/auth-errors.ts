@@ -8,6 +8,9 @@ export const AuthErrorCode = {
   INVALID_RESET_LINK: 'AUTH_INVALID_RESET_LINK',
 } as const;
 
-export function authError(code: string, message: string): UnauthorizedException {
+export function authError(
+  code: string,
+  message: string,
+): UnauthorizedException {
   return new UnauthorizedException({ code, message });
 }

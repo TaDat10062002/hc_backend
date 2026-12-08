@@ -9,7 +9,6 @@ import {
   Patch,
   Post,
   Query,
-  Req,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -23,7 +22,6 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
 import { ResponseMessage } from '../../../common/response/response-message.decorator.js';
 import { BulkDeleteUsersDto } from './dto/bulk-delete-users.dto.js';
 import { BulkRestoreUsersDto } from './dto/bulk-restore-users.dto.js';
@@ -33,6 +31,13 @@ import { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserPasswordDto } from './dto/user-password.dto.js';
 import { UserStatusDto } from './dto/user-status.dto.js';
 import { UsersService } from './users.service.js';
+import { CreateTenantUserDto } from './dto/create-tenant-user.dto.js';
+import { ListTenantUsersQueryDto } from './dto/list-tenant-users-query.dto.js';
+import type { UserScope } from './utils/user-scope.js';
+import type { Identity } from '../../auth/auth.service.js';
+import { CurrentIdentity } from '../../auth/decorators/current-identity.decorator.js';
+import { Roles } from '../../auth/decorators/roles.decorator.js';
+import { ApiAuthorizationResponses } from '../../auth/decorators/api-authorization-responses.decorator.js';
 
 const user = {
   id: '22222222-2222-4222-8222-222222222222',
@@ -53,6 +58,8 @@ const response = (data: unknown) => ({
 });
 
 @Controller('users')
+@Roles('SUPERADMIN')
+@ApiAuthorizationResponses()
 @ApiTags('Superadmin - Tenant users')
 @ApiCookieAuth('helpcenter.sid')
 @ApiUnauthorizedResponse({
@@ -135,16 +142,16 @@ export class UsersController {
     }),
   })
   @ResponseMessage('Users retrieved successfully')
-  list(@Req() req: Request, @Query() query: ListUsersQueryDto) {
-    return this.users.list(req.session?.userId, query);
+  list(@Query() query: ListUsersQueryDto) {
+    return this.users.list('platform', query);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get tenant user details, including DELETED' })
   @ApiOkResponse({ content: response(user) })
   @ResponseMessage('User retrieved successfully')
-  findOne(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.users.findOne(req.session?.userId, id);
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.users.findOne('platform', id);
   }
 
   @Post()
@@ -155,24 +162,20 @@ export class UsersController {
   })
   @ApiCreatedResponse({ content: response(user) })
   @ResponseMessage('User created successfully')
-  create(@Req() req: Request, @Body() dto: CreateUserDto) {
-    return this.users.create(req.session?.userId, dto);
+  create(@Body() dto: CreateUserDto) {
+    return this.users.create('platform', dto);
   }
 
   @Patch(':id')
   @ApiOperation({
-    summary: 'Update name and/or role of a tenant user',
+    summary: 'Rename a tenant user',
     description:
-      'Accepts only name and role_id; at least one is required. The role must belong to the user tenant or be a system role other than SUPERADMIN. At most one ACTIVE ADMIN per tenant and its role cannot be changed. A DELETED user can only be updated when it is an ADMIN, by sending role_id of a non-ADMIN role.',
+      'Accepts only name. The role, tenant and email cannot be changed. DELETED users cannot be renamed.',
   })
   @ApiOkResponse({ content: response(user) })
   @ResponseMessage('User updated successfully')
-  update(
-    @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: UpdateUserDto,
-  ) {
-    return this.users.update(req.session?.userId, id, dto);
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateUserDto) {
+    return this.users.update(id, dto);
   }
 
   @Patch(':id/status')
@@ -182,11 +185,10 @@ export class UsersController {
   @ApiOkResponse({ content: response({ ...user, status: 'INACTIVE' }) })
   @ResponseMessage('User status updated successfully')
   setStatus(
-    @Req() req: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UserStatusDto,
   ) {
-    return this.users.setStatus(req.session?.userId, id, dto);
+    return this.users.setStatus('platform', id, dto);
   }
 
   @Delete(':id')
@@ -197,8 +199,8 @@ export class UsersController {
   })
   @ApiOkResponse({ content: response({ ...user, status: 'DELETED' }) })
   @ResponseMessage('User deleted successfully')
-  delete(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.users.delete(req.session?.userId, id);
+  delete(@Param('id', ParseUUIDPipe) id: string) {
+    return this.users.delete('platform', id);
   }
 
   @Post('bulk-delete')
@@ -210,8 +212,8 @@ export class UsersController {
   })
   @ApiOkResponse({ content: response({ deletedCount: 2 }) })
   @ResponseMessage('Users deleted successfully')
-  bulkDelete(@Req() req: Request, @Body() dto: BulkDeleteUsersDto) {
-    return this.users.bulkDelete(req.session?.userId, dto);
+  bulkDelete(@Body() dto: BulkDeleteUsersDto) {
+    return this.users.bulkDelete('platform', dto);
   }
 
   @Post('bulk-restore')
@@ -223,8 +225,8 @@ export class UsersController {
   })
   @ApiOkResponse({ content: response({ restoredCount: 2 }) })
   @ResponseMessage('Users restored successfully')
-  bulkRestore(@Req() req: Request, @Body() dto: BulkRestoreUsersDto) {
-    return this.users.bulkRestore(req.session?.userId, dto);
+  bulkRestore(@Body() dto: BulkRestoreUsersDto) {
+    return this.users.bulkRestore('platform', dto);
   }
 
   @Post(':id/restore')
@@ -236,8 +238,8 @@ export class UsersController {
   })
   @ApiOkResponse({ content: response(user) })
   @ResponseMessage('User restored successfully')
-  restore(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.users.restore(req.session?.userId, id);
+  restore(@Param('id', ParseUUIDPipe) id: string) {
+    return this.users.restore('platform', id);
   }
 
   @Patch(':id/password')
@@ -249,10 +251,162 @@ export class UsersController {
   @ApiOkResponse({ content: response({ success: true }) })
   @ResponseMessage('User password updated successfully')
   password(
-    @Req() req: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UserPasswordDto,
   ) {
-    return this.users.password(req.session?.userId, id, dto);
+    return this.users.password('platform', id, dto);
+  }
+}
+
+const tenantScope = (identity: Identity): UserScope => ({
+  // @Roles('ADMIN') guarantees a tenant.
+  tenantId: identity.tenantId!,
+  actorId: identity.id,
+});
+
+@Controller('tenant/users')
+@Roles('ADMIN')
+@ApiAuthorizationResponses()
+@ApiTags('Admin - Tenant users')
+@ApiBadRequestResponse({
+  description:
+    'Invalid input or unknown fields (tenant_id is not accepted), or an ADMIN/SUPERADMIN role was requested.',
+})
+@ApiNotFoundResponse({
+  description:
+    'User or role is missing, belongs to another tenant, or the user is another ADMIN; no partial write.',
+})
+@ApiConflictResponse({
+  description:
+    'Action on your own account, email taken, invalid lifecycle state, tenant/package not eligible, user limit or ACTIVE ADMIN conflict; no partial write.',
+})
+export class TenantUsersController {
+  constructor(private readonly users: UsersService) {}
+
+  @Get()
+  @ApiOperation({
+    summary: 'List users of your tenant, excluding ADMIN accounts',
+  })
+  @ApiOkResponse({
+    content: response({
+      items: [user],
+      pagination: {
+        page: 1,
+        limit: 10,
+        total: 1,
+        totalPages: 1,
+        hasPrevious: false,
+        hasNext: false,
+      },
+    }),
+  })
+  @ResponseMessage('Users retrieved successfully')
+  list(
+    @CurrentIdentity() identity: Identity,
+    @Query() query: ListTenantUsersQueryDto,
+  ) {
+    return this.users.list(tenantScope(identity), query);
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary: 'Get a non-ADMIN user of your tenant, including DELETED',
+  })
+  @ApiOkResponse({ content: response(user) })
+  @ResponseMessage('User retrieved successfully')
+  findOne(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.users.findOne(tenantScope(identity), id);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Create an ACTIVE user in your tenant' })
+  @ApiCreatedResponse({ content: response(user) })
+  @ResponseMessage('User created successfully')
+  create(
+    @CurrentIdentity() identity: Identity,
+    @Body() dto: CreateTenantUserDto,
+  ) {
+    return this.users.create(tenantScope(identity), {
+      ...dto,
+      tenant_id: identity.tenantId!,
+    });
+  }
+
+  @Patch(':id/status')
+  @ApiOperation({ summary: 'Set ACTIVE or INACTIVE; not on yourself' })
+  @ApiOkResponse({ content: response({ ...user, status: 'INACTIVE' }) })
+  @ResponseMessage('User status updated successfully')
+  setStatus(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UserStatusDto,
+  ) {
+    return this.users.setStatus(tenantScope(identity), id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Soft-delete a user; not yourself' })
+  @ApiOkResponse({ content: response({ ...user, status: 'DELETED' }) })
+  @ResponseMessage('User deleted successfully')
+  delete(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.users.delete(tenantScope(identity), id);
+  }
+
+  @Post('bulk-delete')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Soft-delete 1–100 users atomically' })
+  @ApiOkResponse({ content: response({ deletedCount: 2 }) })
+  @ResponseMessage('Users deleted successfully')
+  bulkDelete(
+    @CurrentIdentity() identity: Identity,
+    @Body() dto: BulkDeleteUsersDto,
+  ) {
+    return this.users.bulkDelete(tenantScope(identity), dto);
+  }
+
+  @Post('bulk-restore')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Restore 1–100 DELETED users atomically' })
+  @ApiOkResponse({ content: response({ restoredCount: 2 }) })
+  @ResponseMessage('Users restored successfully')
+  bulkRestore(
+    @CurrentIdentity() identity: Identity,
+    @Body() dto: BulkRestoreUsersDto,
+  ) {
+    return this.users.bulkRestore(tenantScope(identity), dto);
+  }
+
+  @Post(':id/restore')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Restore a DELETED user to ACTIVE' })
+  @ApiOkResponse({ content: response(user) })
+  @ResponseMessage('User restored successfully')
+  restore(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.users.restore(tenantScope(identity), id);
+  }
+
+  @Patch(':id/password')
+  @ApiOperation({
+    summary: 'Set the password of another user in your tenant',
+    description: 'Use /auth/update-password for your own password.',
+  })
+  @ApiOkResponse({ content: response({ success: true }) })
+  @ResponseMessage('User password updated successfully')
+  password(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UserPasswordDto,
+  ) {
+    return this.users.password(tenantScope(identity), id, dto);
   }
 }

@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthorizationGuard } from './guards/authorization.guard.js';
 import { PrismaModule } from '../../infrastructure/database/prisma/prisma.module.js';
 import { RedisModule } from '../../infrastructure/redis/redis.module.js';
 import { EmailModule } from '../../infrastructure/email/email.module.js';
@@ -16,6 +18,7 @@ import { PasswordResetService } from './services/password-reset.service.js';
     AuthService,
     SessionService,
     PasswordResetService,
+    { provide: APP_GUARD, useClass: AuthorizationGuard },
   ],
   exports: [AuthService, SessionService],
 })

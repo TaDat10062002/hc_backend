@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, UnauthorizedException, ValidationPipe, type INestApplication } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException, ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -6,7 +6,11 @@ import { Prisma } from '../../../../generated/prisma/client.js';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
-import { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
+import {
+  authorizationProviders,
+  testIdentity,
+} from '../../../auth/test/authorization-test.providers.js';
+import { identityUnavailableError } from '../../../auth/errors/authorization-errors.js';
 import { RedisService } from '../../../../infrastructure/redis/redis.service.js';
 import { TenantsController } from '../tenants.controller.js';
 import { TenantsRepository } from '../tenants.repository.js';
@@ -22,7 +26,7 @@ const prismaError = (code: string) => new Prisma.PrismaClientKnownRequestError(c
 
 describe('Tenants API', () => {
   let app: INestApplication;
-  const auth = { authorize: vi.fn() };
+  const resolveIdentity = vi.fn();
   const cache = new Map<string, string>();
   const redis = {
     client: {
@@ -66,10 +70,13 @@ describe('Tenants API', () => {
   });
 
   it('enforces authorization on the static cursor route', async () => {
-    auth.authorize.mockRejectedValueOnce(new UnauthorizedException());
+    await api().get('/api/v1/tenants/active').set('x-test-anonymous', '1').expect(401);
+    resolveIdentity.mockRejectedValueOnce(new UnauthorizedException());
     await api().get('/api/v1/tenants/active').expect(401);
-    auth.authorize.mockRejectedValueOnce(new ForbiddenException());
+    resolveIdentity.mockResolvedValueOnce(testIdentity('ADMIN', 'tenant-1'));
     await api().get('/api/v1/tenants/active').expect(403);
+    resolveIdentity.mockRejectedValueOnce(identityUnavailableError(new Error()));
+    await api().get('/api/v1/tenants/active').expect(503);
     expect(repository.listActive).not.toHaveBeenCalled();
   });
 
@@ -77,14 +84,14 @@ describe('Tenants API', () => {
     const module = await Test.createTestingModule({
       controllers: [TenantsController],
       providers: [TenantsService, { provide: TenantsRepository, useValue: repository },
-        { provide: SuperadminAuthService, useValue: auth },
+        ...authorizationProviders(resolveIdentity),
         { provide: RedisService, useValue: redis },
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor }],
     }).compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
     app.use((req: Request, _res: Response, next: NextFunction) => {
-      if (req.get('x-test-session')) req.session = { userId: 'user-1' } as Request['session'];
+      if (!req.get('x-test-anonymous')) req.session = { userId: 'user-1' } as Request['session'];
       next();
     });
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true,
@@ -97,7 +104,7 @@ describe('Tenants API', () => {
     cache.clear();
     Object.values(redis.client).forEach((mock) => mock.mockClear());
     Object.values(repository).forEach((mock) => mock.mockReset());
-    auth.authorize.mockReset();
+    resolveIdentity.mockReset().mockResolvedValue(testIdentity('SUPERADMIN'));
     repository.create.mockResolvedValue(row());
     repository.findById.mockResolvedValue(row());
     repository.list.mockResolvedValue([[row()], 1]);
@@ -108,48 +115,47 @@ describe('Tenants API', () => {
 
   it('caches tenant lists and details for one hour', async () => {
     const service = app.get(TenantsService);
-    await service.list('user-1', { search: ' acme ' });
-    await service.list('user-1', { search: 'acme' });
+    await service.list({ search: ' acme ' });
+    await service.list({ search: 'acme' });
     expect(repository.list).toHaveBeenCalledOnce();
-    await service.list('user-1', { search: 'other' });
+    await service.list({ search: 'other' });
     expect(repository.list).toHaveBeenCalledTimes(2);
 
-    await service.findOne('user-1', id);
-    await service.findOne('user-1', id);
+    await service.findOne(id);
+    await service.findOne(id);
     expect(repository.findById).toHaveBeenCalledOnce();
     expect(redis.client.set).toHaveBeenCalledTimes(3);
     for (const [, , options] of redis.client.set.mock.calls)
       expect(options).toEqual({ EX: 3600 });
-    expect(auth.authorize).toHaveBeenCalledTimes(5);
   });
 
   it('invalidates tenant caches after successful writes', async () => {
     const service = app.get(TenantsService);
-    await service.list('user-1', {});
-    await service.findOne('user-1', id);
+    await service.list({});
+    await service.findOne(id);
     const writes = [
-      () => service.create('user-1', { name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
-      () => service.update('user-1', id, { name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
-      () => service.updateStatus('user-1', id, { status: 'INACTIVE' }),
-      () => service.delete('user-1', id),
-      () => service.restore('user-1', id),
-      () => service.deleteMany('user-1', [id]),
+      () => service.create({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
+      () => service.update(id, { name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
+      () => service.updateStatus(id, { status: 'INACTIVE' }),
+      () => service.delete(id),
+      () => service.restore(id),
+      () => service.deleteMany([id]),
     ];
     for (const [index, write] of writes.entries()) {
       await write();
       expect(redis.client.incr).toHaveBeenCalledTimes(index + 1);
-      await service.list('user-1', {});
-      await service.findOne('user-1', id);
+      await service.list({});
+      await service.findOne(id);
       expect(repository.list).toHaveBeenCalledTimes(index + 2);
       expect(repository.findById).toHaveBeenCalledTimes(index + 2);
     }
     expect(redis.client.incr).toHaveBeenCalledWith('tenants:cache:version');
     repository.markDeletedMany.mockResolvedValueOnce({ count: 0 });
-    await service.deleteMany('user-1', [id]);
+    await service.deleteMany([id]);
     expect(redis.client.incr).toHaveBeenCalledTimes(writes.length);
   });
 
-  it('registers all routes and delegates authorization', async () => {
+  it('registers all routes behind the SUPERADMIN guard', async () => {
     const calls = [
       () => api().post('/api/v1/tenants').send({ name: 'Acme', email: 'contact@acme.com', slug: 'acme' }),
       () => api().get('/api/v1/tenants'), () => api().get(`/api/v1/tenants/${id}`),
@@ -159,8 +165,8 @@ describe('Tenants API', () => {
       () => api().delete('/api/v1/tenants/bulk').send({ selectedIds: [id] }),
     ];
     for (const [index, call] of calls.entries()) await call().set('x-test-session', '1').expect(index === 0 ? 201 : 200);
-    expect(auth.authorize).toHaveBeenCalledTimes(8);
-    expect(auth.authorize).toHaveBeenCalledWith('user-1', 'tenants');
+    expect(resolveIdentity).toHaveBeenCalledTimes(8);
+    expect(resolveIdentity).toHaveBeenCalledWith('user-1', expect.anything());
   });
 
   it('documents all tenant routes and response examples', () => {
@@ -266,7 +272,6 @@ describe('Tenants API', () => {
     const result = await api().delete('/api/v1/tenants/bulk').send({ selectedIds: [id] }).expect(200);
     expect(result.body.data).toEqual({ count: 1 });
     expect(repository.markDeletedMany).toHaveBeenCalledExactlyOnceWith([id]);
-    expect(auth.authorize).toHaveBeenCalledWith(undefined, 'tenants');
     for (const body of [
       { selectedIds: [] },
       { selectedIds: [id, id] },

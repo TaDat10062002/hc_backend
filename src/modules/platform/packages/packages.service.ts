@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { SuperadminAuthService } from '../../../common/auth/superadmin-auth.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { CreatePackageDto } from './dto/create-package.dto.js';
@@ -38,15 +37,9 @@ export class PackagesService {
   constructor(
     private readonly repository: PackagesRepository,
     private readonly redis: RedisService,
-    private readonly superadminAuth: SuperadminAuthService,
   ) {}
 
-  async authorize(userId?: string): Promise<void> {
-    await this.superadminAuth.authorize(userId, 'packages');
-  }
-
-  async create(userId: string | undefined, dto: CreatePackageDto) {
-    await this.authorize(userId);
+  async create(dto: CreatePackageDto) {
     const code = dto.code.trim().toUpperCase();
     const known = await this.repository.findPermissionCodes(
       dto.permissionCodes,
@@ -84,11 +77,7 @@ export class PackagesService {
     }
   }
 
-  async list(
-    userId: string | undefined,
-    query: ListPackagesQueryDto,
-  ): Promise<PackageListResult> {
-    await this.authorize(userId);
+  async list(query: ListPackagesQueryDto): Promise<PackageListResult> {
     const page = Number(query.page ?? 1);
     const limit = Number(query.limit ?? 10);
     if (
@@ -131,8 +120,7 @@ export class PackagesService {
     return result;
   }
 
-  async findOne(userId: string | undefined, id: string) {
-    await this.authorize(userId);
+  async findOne(id: string) {
     const version = await this.cacheVersion();
     const key = `packages:detail:${version}:${id}`;
     const cached = await this.redis.client.get(key);
@@ -148,12 +136,7 @@ export class PackagesService {
     return result;
   }
 
-  async updateStatus(
-    userId: string | undefined,
-    id: string,
-    dto: UpdatePackageStatusDto,
-  ) {
-    await this.authorize(userId);
+  async updateStatus(id: string, dto: UpdatePackageStatusDto) {
     try {
       const item =
         dto.status === 'INACTIVE'
@@ -192,8 +175,7 @@ export class PackagesService {
     }
   }
 
-  async update(userId: string | undefined, id: string, dto: UpdatePackageDto) {
-    await this.authorize(userId);
+  async update(id: string, dto: UpdatePackageDto) {
     const known = await this.repository.findPermissionCodes(
       dto.permissionCodes,
     );
@@ -249,8 +231,7 @@ export class PackagesService {
     }
   }
 
-  async delete(userId: string | undefined, id: string) {
-    await this.authorize(userId);
+  async delete(id: string) {
     try {
       const result = await this.repository.deleteInactive(id);
       if (result.count === 1) {
@@ -275,8 +256,7 @@ export class PackagesService {
     );
   }
 
-  async deleteMany(userId: string | undefined, selectedIds: string[]) {
-    await this.authorize(userId);
+  async deleteMany(selectedIds: string[]) {
     try {
       const result = await this.repository.deleteInactiveMany(selectedIds);
       if (result.count > 0) await this.invalidateCache();

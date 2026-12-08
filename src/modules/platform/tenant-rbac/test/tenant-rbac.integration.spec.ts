@@ -10,6 +10,8 @@ import { TenantRbacRepository } from '../tenant-rbac.repository.js';
 import { TenantRbacService } from '../tenant-rbac.service.js';
 import { AuthRepository } from '../../../auth/auth.repository.js';
 import { AuthService } from '../../../auth/auth.service.js';
+import { AuthorizationGuard } from '../../../auth/guards/authorization.guard.js';
+import { APP_GUARD } from '@nestjs/core';
 import { TenantRegistrationsRepository } from '../../tenant-registrations/tenant-registrations.repository.js';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
@@ -120,6 +122,13 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     auth = new AuthRepository(db as PrismaService);
     const module = await Test.createTestingModule({
       imports: [TenantRbacModule],
+      providers: [
+        { provide: APP_GUARD, useClass: AuthorizationGuard },
+        {
+          provide: AuthService,
+          useValue: new AuthService(auth, redis as unknown as RedisService),
+        },
+      ],
     })
       .overrideProvider(PrismaService)
       .useValue(db)
@@ -247,6 +256,18 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       (await actor(api().get(`/api/v1/tenants/${t}/roles`), superadmin)).status,
     ).toBe(200);
     expect((await actor(api().get('/api/v1/tenant/roles'))).status).toBe(200);
+  });
+  it('rejects a custom tenant role creating roles', async () => {
+    const role = (await create()).body.data.id;
+    await client.query('UPDATE users SET role_id=$2 WHERE id=$1', [
+      plain,
+      role,
+    ]);
+    const response = await actor(api().post('/api/v1/tenant/roles'), plain).send(
+      { code: 'ESCALATE', name: 'x', permissionCodes: [] },
+    );
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('AUTHZ_ROLE_REQUIRED');
   });
   it('validates input, rejects tenant selection, and isolates resources', async () => {
     for (const body of [

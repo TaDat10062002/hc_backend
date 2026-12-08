@@ -10,9 +10,7 @@ import {
   Post,
   Put,
   Query,
-  Req,
 } from '@nestjs/common';
-import type { Request } from 'express';
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -34,8 +32,12 @@ import { UpdatePackageDto } from './dto/update-package.dto.js';
 import { UpdatePackageStatusDto } from './dto/update-package-status.dto.js';
 import { PackageErrorCode } from './errors/package-errors.js';
 import { PackagesService } from './packages.service.js';
+import { Roles } from '../../auth/decorators/roles.decorator.js';
+import { ApiAuthorizationResponses } from '../../auth/decorators/api-authorization-responses.decorator.js';
 
 @Controller('packages')
+@Roles('SUPERADMIN')
+@ApiAuthorizationResponses()
 @ApiTags('Superadmin - Packages')
 @ApiCookieAuth('helpcenter.sid')
 @ApiUnauthorizedResponse({
@@ -99,8 +101,8 @@ export class PackagesController {
     },
   })
   @ResponseMessage('Package created successfully')
-  create(@Req() request: Request, @Body() dto: CreatePackageDto) {
-    return this.packages.create(request.session?.userId, dto);
+  create(@Body() dto: CreatePackageDto) {
+    return this.packages.create(dto);
   }
 
   @Get()
@@ -154,8 +156,8 @@ export class PackagesController {
     },
   })
   @ResponseMessage('Packages retrieved successfully')
-  list(@Req() request: Request, @Query() query: ListPackagesQueryDto) {
-    return this.packages.list(request.session?.userId, query);
+  list(@Query() query: ListPackagesQueryDto) {
+    return this.packages.list(query);
   }
 
   @Get(':id')
@@ -175,8 +177,8 @@ export class PackagesController {
     },
   })
   @ResponseMessage('Package retrieved successfully')
-  findOne(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.packages.findOne(request.session?.userId, id);
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.packages.findOne(id);
   }
 
   @Put(':id')
@@ -282,11 +284,10 @@ export class PackagesController {
   })
   @ResponseMessage('Package updated successfully')
   update(
-    @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdatePackageDto,
   ) {
-    return this.packages.update(request.session?.userId, id, dto);
+    return this.packages.update(id, dto);
   }
 
   @Patch(':id/status')
@@ -335,11 +336,10 @@ export class PackagesController {
   })
   @ResponseMessage('Package status updated successfully')
   updateStatus(
-    @Req() request: Request,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdatePackageStatusDto,
   ) {
-    return this.packages.updateStatus(request.session?.userId, id, dto);
+    return this.packages.updateStatus(id, dto);
   }
 
   @Delete('bulk')
@@ -375,8 +375,8 @@ export class PackagesController {
     },
   })
   @ResponseMessage('Packages deleted successfully')
-  deleteMany(@Req() request: Request, @Body() dto: BulkDeleteDto) {
-    return this.packages.deleteMany(request.session?.userId, dto.selectedIds);
+  deleteMany(@Body() dto: BulkDeleteDto) {
+    return this.packages.deleteMany(dto.selectedIds);
   }
 
   @Delete(':id')
@@ -426,7 +426,7 @@ export class PackagesController {
     },
   })
   @ResponseMessage('Package deleted successfully')
-  delete(@Req() request: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.packages.delete(request.session?.userId, id);
+  delete(@Param('id', ParseUUIDPipe) id: string) {
+    return this.packages.delete(id);
   }
 }

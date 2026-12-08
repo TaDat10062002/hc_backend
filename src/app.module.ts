@@ -13,6 +13,7 @@ import { TenantsModule } from './modules/platform/tenants/tenants.module.js';
 import { TenantRegistrationsModule } from './modules/platform/tenant-registrations/tenant-registrations.module.js';
 import { UsersModule } from './modules/platform/users/users.module.js';
 import { TenantRbacModule } from './modules/platform/tenant-rbac/tenant-rbac.module.js';
+import { WorkspaceModule } from './modules/workspace/workspace.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -24,6 +25,7 @@ import { TenantRbacModule } from './modules/platform/tenant-rbac/tenant-rbac.mod
     TenantRegistrationsModule,
     UsersModule,
     TenantRbacModule,
+    WorkspaceModule,
   ],
   controllers: [AppController],
   providers: [

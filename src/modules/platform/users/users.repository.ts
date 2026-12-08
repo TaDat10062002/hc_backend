@@ -3,6 +3,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
 import { UserErrorCode, userError } from './errors/users-errors.js';
+import type { UserScope } from './utils/user-scope.js';
 
 export const userSelect = {
   id: true,
@@ -25,6 +26,31 @@ export const tenantUserScope: Prisma.usersWhereInput = {
   ],
 };
 
+const notAdmin: Prisma.usersWhereInput = {
+  OR: [{ roles: { is: null } }, { roles: { is: { code: { not: 'ADMIN' } } } }],
+};
+
+// A tenant caller is pinned to its tenant and cannot reach other ADMIN
+// accounts. Its own account stays reachable so checkNotSelf can answer 409.
+export function scopeWhere(scope: UserScope): Prisma.usersWhereInput {
+  return scope === 'platform'
+    ? tenantUserScope
+    : {
+        AND: [
+          tenantUserScope,
+          { tenant_id: scope.tenantId },
+          { OR: [notAdmin, { id: scope.actorId }] },
+        ],
+      };
+}
+
+// Tenant reads leave out every ADMIN account, the caller's included.
+function readWhere(scope: UserScope): Prisma.usersWhereInput {
+  return scope === 'platform'
+    ? scopeWhere(scope)
+    : { AND: [scopeWhere(scope), notAdmin] };
+}
+
 export type UserRow = Prisma.usersGetPayload<{ select: typeof userSelect }>;
 type CreateUserData = {
   name: string;
@@ -40,15 +66,20 @@ class StaleTenantLock extends Error {}
 export class UsersRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string) {
+  findById(scope: UserScope, id: string) {
     return this.prisma.users.findFirst({
-      where: { AND: [tenantUserScope, { id }] },
+      where: { AND: [readWhere(scope), { id }] },
       select: userSelect,
     });
   }
 
-  list(page: number, limit: number, filter: Prisma.usersWhereInput) {
-    const where = { AND: [tenantUserScope, filter] };
+  list(
+    scope: UserScope,
+    page: number,
+    limit: number,
+    filter: Prisma.usersWhereInput,
+  ) {
+    const where = { AND: [readWhere(scope), filter] };
     return this.prisma.$transaction([
       this.prisma.users.findMany({
         where,
@@ -61,22 +92,25 @@ export class UsersRepository {
     ]);
   }
 
-  create(data: CreateUserData): Promise<UserRow> {
+  create(scope: UserScope, data: CreateUserData): Promise<UserRow> {
+    const tenantId = scope === 'platform' ? data.tenant_id : scope.tenantId;
     return this.transaction(async (tx) => {
-      await this.lockTenants(tx, [data.tenant_id]);
-      await this.checkAdmission(tx, data.tenant_id);
-      const role = await this.findAssignableRole(
-        tx,
-        data.tenant_id,
-        data.role_id,
-      );
-      await this.checkActiveAdmin(tx, data.tenant_id, role.code, 'ACTIVE');
+      await this.lockTenants(tx, [tenantId]);
+      await this.checkAdmission(tx, tenantId);
+      const role = await this.findAssignableRole(tx, tenantId, data.role_id);
+      if (scope !== 'platform' && role.code === 'ADMIN')
+        throw userError(
+          UserErrorCode.ADMIN_ROLE_NOT_ALLOWED,
+          'ADMIN cannot create another ADMIN.',
+          400,
+        );
+      await this.checkActiveAdmin(tx, tenantId, role.code, 'ACTIVE');
       return tx.users.create({
         data: {
           name: data.name,
           email: data.email,
           password_hash: data.password_hash,
-          tenant_id: data.tenant_id,
+          tenant_id: tenantId,
           role_id: role.id,
           status: 'ACTIVE',
         },
@@ -87,34 +121,12 @@ export class UsersRepository {
 
   update(id: string, data: UpdateUserDto): Promise<UserRow> {
     return this.transaction(async (tx) => {
-      const current = await this.lockUser(tx, id);
-      // User ADMIN đã xóa chỉ được đổi sang quyền khác ADMIN.
-      const deletedAdmin =
-        current.status === 'DELETED' &&
-        current.roles?.code === 'ADMIN' &&
-        data.name === undefined;
-      if (!deletedAdmin) this.checkStatus(current, false);
-      const role =
-        data.role_id === undefined
-          ? undefined
-          : await this.findAssignableRole(tx, current.tenant_id!, data.role_id);
-      if (deletedAdmin && (!role || role.code === 'ADMIN'))
-        this.checkStatus(current, false);
-      if (
-        role &&
-        role.code !== 'ADMIN' &&
-        current.roles?.code === 'ADMIN' &&
-        current.status === 'ACTIVE'
-      )
-        throw userError(
-          UserErrorCode.ACTIVE_ADMIN_ROLE_LOCKED,
-          'The role of an ACTIVE ADMIN cannot be changed.',
-          409,
-        );
+      const current = await this.lockUser(tx, 'platform', id);
+      this.checkStatus(current, false);
       await this.checkActiveAdmin(
         tx,
         current.tenant_id!,
-        role?.code ?? current.roles?.code,
+        current.roles?.code,
         current.status,
         id,
       );
@@ -122,7 +134,6 @@ export class UsersRepository {
         where: { id },
         data: {
           ...(data.name !== undefined ? { name: data.name } : {}),
-          ...(role ? { role_id: role.id } : {}),
           updated_at: new Date(),
         },
         select: userSelect,
@@ -130,9 +141,14 @@ export class UsersRepository {
     });
   }
 
-  setStatus(id: string, status: 'ACTIVE' | 'INACTIVE'): Promise<UserRow> {
+  setStatus(
+    scope: UserScope,
+    id: string,
+    status: 'ACTIVE' | 'INACTIVE',
+  ): Promise<UserRow> {
     return this.transaction(async (tx) => {
-      const current = await this.lockUser(tx, id);
+      const current = await this.lockUser(tx, scope, id);
+      if (status === 'INACTIVE') this.checkNotSelf(scope, [id]);
       this.checkStatus(current, false);
       await this.checkActiveAdmin(
         tx,
@@ -149,9 +165,10 @@ export class UsersRepository {
     });
   }
 
-  delete(id: string): Promise<UserRow> {
+  delete(scope: UserScope, id: string): Promise<UserRow> {
     return this.transaction(async (tx) => {
-      const current = await this.lockUser(tx, id);
+      const current = await this.lockUser(tx, scope, id);
+      this.checkNotSelf(scope, [id]);
       this.checkStatus(current, false);
       return tx.users.update({
         where: { id },
@@ -161,9 +178,9 @@ export class UsersRepository {
     });
   }
 
-  restore(id: string): Promise<UserRow> {
+  restore(scope: UserScope, id: string): Promise<UserRow> {
     return this.transaction(async (tx) => {
-      const current = await this.lockUser(tx, id);
+      const current = await this.lockUser(tx, scope, id);
       this.checkStatus(current, true);
       await this.checkAdmission(tx, current.tenant_id!);
       await this.checkActiveAdmin(
@@ -181,10 +198,11 @@ export class UsersRepository {
     });
   }
 
-  bulkDelete(ids: string[]) {
+  bulkDelete(scope: UserScope, ids: string[]) {
     return this.transaction(async (tx) => {
-      const current = await this.lockBulkUsers(tx, ids);
-      const where = { AND: [tenantUserScope, { id: { in: ids } }] };
+      const current = await this.lockBulkUsers(tx, scope, ids);
+      this.checkNotSelf(scope, ids);
+      const where = { AND: [scopeWhere(scope), { id: { in: ids } }] };
       for (const row of current) this.checkStatus(row, false);
       const result = await tx.users.updateMany({
         where,
@@ -195,9 +213,9 @@ export class UsersRepository {
     });
   }
 
-  bulkRestore(ids: string[]) {
+  bulkRestore(scope: UserScope, ids: string[]) {
     return this.transaction(async (tx) => {
-      const current = await this.lockBulkUsers(tx, ids);
+      const current = await this.lockBulkUsers(tx, scope, ids);
       for (const row of current) this.checkStatus(row, true);
       // Each write is visible to the next check in this transaction, so users
       // in the same batch compete for capacity and the ACTIVE ADMIN slot too.
@@ -220,8 +238,12 @@ export class UsersRepository {
     });
   }
 
-  private async lockBulkUsers(tx: Transaction, ids: string[]) {
-    const where = { AND: [tenantUserScope, { id: { in: ids } }] };
+  private async lockBulkUsers(
+    tx: Transaction,
+    scope: UserScope,
+    ids: string[],
+  ) {
+    const where = { AND: [scopeWhere(scope), { id: { in: ids } }] };
     const initial = await tx.users.findMany({ where, select: userSelect });
     if (initial.length !== ids.length)
       throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
@@ -241,9 +263,14 @@ export class UsersRepository {
     return current;
   }
 
-  updatePassword(id: string, passwordHash: string): Promise<UserRow> {
+  updatePassword(
+    scope: UserScope,
+    id: string,
+    passwordHash: string,
+  ): Promise<UserRow> {
     return this.transaction(async (tx) => {
-      const current = await this.lockUser(tx, id);
+      const current = await this.lockUser(tx, scope, id);
+      this.checkNotSelf(scope, [id]);
       this.checkStatus(current, false);
       await this.checkActiveAdmin(
         tx,
@@ -272,11 +299,12 @@ export class UsersRepository {
 
   private async lockUser(
     tx: Transaction,
+    scope: UserScope,
     id: string,
     targetId?: string,
   ): Promise<UserRow> {
     const initial = await tx.users.findFirst({
-      where: { AND: [tenantUserScope, { id }] },
+      where: { AND: [scopeWhere(scope), { id }] },
       select: userSelect,
     });
     if (!initial)
@@ -287,13 +315,26 @@ export class UsersRepository {
     await this.lockTenants(tx, tenantIds);
     await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${id}::uuid FOR UPDATE`;
     const current = await tx.users.findFirst({
-      where: { AND: [tenantUserScope, { id }] },
+      where: { AND: [scopeWhere(scope), { id }] },
       select: userSelect,
     });
     if (!current)
       throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
     if (current.tenant_id !== initial.tenant_id) throw new StaleTenantLock();
     return current;
+  }
+
+  // A tenant admin may not lock, delete or reset the password of itself.
+  private checkNotSelf(scope: UserScope, ids: string[]) {
+    if (
+      scope !== 'platform' &&
+      ids.some((id) => id.toLowerCase() === scope.actorId.toLowerCase())
+    )
+      throw userError(
+        UserErrorCode.SELF_ACTION_NOT_ALLOWED,
+        'You cannot perform this action on your own account.',
+        409,
+      );
   }
 
   private checkStatus(user: UserRow, restore: boolean) {

@@ -5,7 +5,7 @@ import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { Prisma } from '../../../../generated/prisma/client.js';
-import { SuperadminAuthService } from '../../../../common/auth/superadmin-auth.service.js';
+import { authorizationFromUserRow } from '../../../auth/test/authorization-test.providers.js';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import { RedisService } from '../../../../infrastructure/redis/redis.service.js';
@@ -61,7 +61,7 @@ describe('Tenant registrations API', () => {
         { provide: TenantRegistrationsRepository, useValue: repository },
         { provide: RedisService, useValue: redis },
         { provide: PrismaService, useValue: { users: { findUnique: findUser } } },
-        SuperadminAuthService,
+        ...authorizationFromUserRow(findUser),
         { provide: APP_INTERCEPTOR, useClass: SuccessResponseInterceptor },
       ],
     }).compile();
@@ -211,7 +211,7 @@ describe('Tenant registrations API', () => {
     });
     for (const body of [{ tenantId }, { packageId }, { tenantId: 'bad', packageId },
       { tenantId, packageId: 'bad' }, { tenantId, packageId, status: 'ACTIVE' }])
-      await api().post('/api/v1/tenant-registrations').send(body).expect(400);
+      await api().post('/api/v1/tenant-registrations').send(body).set('x-test-session', '1').expect(400);
     repository.create.mockRejectedValueOnce(prismaError('P2003'));
     await api().post('/api/v1/tenant-registrations').set('x-test-session', '1')
       .send({ tenantId, packageId }).expect(400);
@@ -262,7 +262,7 @@ describe('Tenant registrations API', () => {
     expect(detail.body.data.tenantEmail).toBe('changed@acme.com');
     repository.findById.mockResolvedValueOnce(null);
     await api().get(`/api/v1/tenant-registrations/${otherId}`).set('x-test-session', '1').expect(404);
-    await api().get('/api/v1/tenant-registrations/bad').expect(400);
+    await api().get('/api/v1/tenant-registrations/bad').set('x-test-session', '1').expect(400);
   });
 
   it('changes package only while PENDING and preserves tenant and status', async () => {
@@ -273,7 +273,7 @@ describe('Tenant registrations API', () => {
     expect(repository.updatePending).toHaveBeenCalledWith(id, otherId);
     expect(result.body.data).toMatchObject({ tenantId, packageId: otherId, status: 'PENDING', package: { code: 'ULTRA', maxUsers: 25 } });
     for (const body of [{}, { packageId: 'bad' }, { packageId, tenantId }, { packageId, status: 'ACTIVE' }])
-      await api().put(`/api/v1/tenant-registrations/${id}`).send(body).expect(400);
+      await api().put(`/api/v1/tenant-registrations/${id}`).send(body).set('x-test-session', '1').expect(400);
     repository.updatePending.mockRejectedValueOnce(prismaError('P2003'));
     await api().put(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').send({ packageId }).expect(400);
     repository.updatePending.mockRejectedValueOnce(prismaError('P2025'));
@@ -307,7 +307,7 @@ describe('Tenant registrations API', () => {
       { selectedIds: ['bad'] }, { selectedIds: [id], extra: true },
       { selectedIds: Array.from({ length: 101 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`) },
     ]) await api().delete('/api/v1/tenant-registrations/bulk')
-      .set('x-test-session', '1').send(body).expect(400);
+      .set('x-test-session', '1').send(body).set('x-test-session', '1').expect(400);
   });
 
   it('validates activation dates and returns ADMIN details only on success', async () => {
@@ -360,7 +360,7 @@ describe('Tenant registrations API', () => {
     expect(repository.activate).toHaveBeenCalledWith(id, null, null, expect.stringMatching(/^\$argon2/));
     repository.activate.mockClear();
     for (const body of [{}, { startedAt: '2026-11-18T00:00:00Z' }, { endedAt: '2027-11-18T00:00:00Z' }]) {
-      await api().post(url).set('x-test-session', '1').send(body).expect(400);
+      await api().post(url).set('x-test-session', '1').send(body).set('x-test-session', '1').expect(400);
     }
     expect(repository.activate).not.toHaveBeenCalled();
   });

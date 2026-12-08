@@ -29,17 +29,17 @@ function perform(
 ) {
   switch (operation.kind) {
     case 'create':
-      return repository.create(operation);
+      return repository.create('platform', operation);
     case 'update':
       return repository.update(id!, operation.data);
     case 'status':
-      return repository.setStatus(id!, operation.status);
+      return repository.setStatus('platform', id!, operation.status);
     case 'delete':
-      return repository.delete(id!);
+      return repository.delete('platform', id!);
     case 'restore':
-      return repository.restore(id!);
+      return repository.restore('platform', id!);
     case 'password':
-      return repository.updatePassword(id!, operation.password_hash);
+      return repository.updatePassword('platform', id!, operation.password_hash);
   }
 }
 const id = '11111111-1111-4111-8111-111111111111';
@@ -117,7 +117,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
   });
 
   it('limits every read to tenant accounts, retaining null roles while excluding SUPERADMIN', async () => {
-    await repository.findById(id);
+    await repository.findById('platform', id);
     expect(tx.users.findFirst).toHaveBeenCalledWith({
       where: { AND: [tenantUserScope, { id }] },
       select: userSelect,
@@ -135,7 +135,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
   it('shares combined filters for items/count, with stable descending order and offset', async () => {
     tx.users.findMany.mockResolvedValue([row()]);
     const filter = { status: 'DELETED' as const, tenant_id: tenant };
-    await repository.list(2, 10, filter);
+    await repository.list('platform', 2, 10, filter);
     const args = tx.users.findMany.mock.calls[0][0];
     expect(args).toMatchObject({
       skip: 10,
@@ -253,11 +253,11 @@ describe('UsersRepository (mock transactions; no database)', () => {
 
   it.each(['ADMIN', 'EDITOR', 'SUPPORT', null])('preserves tenant on every lifecycle operation for role %s', async (role) => {
     current = { ...row(), roles: role === null ? null : { code: role } } as unknown as ReturnType<typeof row>;
-    await repository.setStatus(id, 'INACTIVE');
-    await repository.updatePassword(id, 'test-hash');
-    await repository.delete(id);
+    await repository.setStatus('platform', id, 'INACTIVE');
+    await repository.updatePassword('platform', id, 'test-hash');
+    await repository.delete('platform', id);
     current!.status = 'DELETED';
-    await repository.restore(id);
+    await repository.restore('platform', id);
     expect(tx.users.update).toHaveBeenCalledTimes(4);
     for (const [args] of tx.users.update.mock.calls) {
       expect(args.data).not.toHaveProperty('tenant_id');
