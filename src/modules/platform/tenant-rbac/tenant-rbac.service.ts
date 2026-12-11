@@ -186,16 +186,18 @@ export class TenantRbacService {
         description: dto.description,
       });
       const codeChanged = dto.code !== undefined && previous.code !== dto.code;
-      const affected = codeChanged
+      // Đổi mã role hoặc quyền đều làm cache danh tính của user bị cũ.
+      const identityChanged = codeChanged || dto.permissionCodes !== undefined;
+      const affected = identityChanged
         ? await this.repository.findUserIdsByRole(tx, id)
         : [];
       return {
         data: await this.detail(tx, ctx.resolvedTenantId, id),
         affected: affected.map((u) => u.id),
-        codeChanged,
+        identityChanged,
       };
     });
-    if (result.codeChanged) await this.invalidate(result.affected);
+    if (result.identityChanged) await this.invalidate(result.affected);
     return result.data;
   }
 

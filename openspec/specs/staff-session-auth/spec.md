@@ -1,0 +1,222 @@
+# staff-session-auth Specification
+
+## Purpose
+
+Xác thực tài khoản nhân sự và quản lý session phía server của họ giữa các request.
+
+## Requirements
+
+### Requirement: Role và tenant của tài khoản
+Hệ thống MUST xác định role của tài khoản từ liên kết `users.role_id` tới bảng `roles` và trả `code` của role đó, hoặc null khi tài khoản chưa được gán role. Role hệ thống (`roles.tenant_id` null) gồm `SUPERADMIN`, `ADMIN` và `EDITOR`; role tùy chỉnh thuộc một tenant có mã riêng. Hệ thống MUST NOT suy ra role từ tenant ID bị thiếu hoặc null.
+
+#### Scenario: Tài khoản không có tenant hoặc role
+- **WHEN** tài khoản không có tenant ID và không được gán role
+- **THEN** role của tài khoản là null và không tự trở thành `SUPERADMIN`
+
+#### Scenario: Tài khoản có role được gán
+- **WHEN** tài khoản được gán một role hệ thống hoặc role của tenant
+- **THEN** danh tính tài khoản phản ánh đúng mã role và tenant liên kết, nếu có
+
+### Requirement: Quyền hiệu lực trong danh tính
+`permissions` MUST là bản đồ từ mã quyền sang `true`, chỉ chứa các quyền hiệu lực. Snapshot quyền của tenant là `tenant_permissions`. User, role, quyền role và snapshot tenant MUST được đọc nhất quán trong cùng một transaction (RepeatableRead).
+
+#### Scenario: ADMIN hệ thống
+- **WHEN** tài khoản có role hệ thống `ADMIN`
+- **THEN** quyền hiệu lực là toàn bộ `tenant_permissions` của tenant của tài khoản, hoặc rỗng khi tài khoản không có tenant
+
+#### Scenario: Role tùy chỉnh cùng tenant
+- **WHEN** role thuộc đúng tenant của tài khoản có quyền A, B và snapshot tenant có B, C
+- **THEN** quyền hiệu lực là `role_permissions` ∩ `tenant_permissions`, tức `{ "B": true }`
+
+#### Scenario: Không được cấp quyền
+- **WHEN** tài khoản không có role, có role hệ thống `SUPERADMIN` hoặc `EDITOR`, hoặc có role thuộc tenant khác
+- **THEN** `permissions` là object rỗng
+
+### Requirement: Đăng nhập nhân sự
+Hệ thống MUST xác thực nhân sự bằng email và mật khẩu, và chỉ tạo session mới cho tài khoản đủ điều kiện theo requirement "Xét tenant trước" và "Xét user sau" với thông tin đăng nhập hợp lệ. Trong đặc tả này, "tài khoản đang hoạt động" gồm user `ACTIVE` và `RETAINED`.
+
+#### Scenario: Đăng nhập thành công
+- **WHEN** tài khoản nhân sự đủ điều kiện đăng nhập cung cấp thông tin đăng nhập hợp lệ
+- **THEN** hệ thống tạo session đã xác thực mới và trả về ID của session trong cookie HTTP-only
+
+#### Scenario: Thông tin đăng nhập không hợp lệ hoặc tài khoản không hoạt động
+- **WHEN** thông tin đăng nhập không hợp lệ hoặc tài khoản không đủ điều kiện đăng nhập
+- **THEN** hệ thống từ chối đăng nhập mà không tạo session đã xác thực
+
+### Requirement: Thời hạn session lưu trong Redis
+Session đã xác thực MUST được lưu trong Redis và hết hạn sau 7 ngày không có request đủ điều kiện. Request sử dụng session hợp lệ hiện có MUST gia hạn thời hạn của cookie và session trong Redis thêm 7 ngày tính từ request đó.
+
+#### Scenario: Lưu danh tính vào session Redis
+- **WHEN** tài khoản đăng nhập thành công
+- **THEN** session trong Redis chứa `userId`, `tenantId`, role và `permissions`; tenant hoặc role không có được lưu là null
+- **AND** `permissions` chỉ chứa các quyền hiệu lực với giá trị `true`
+
+#### Scenario: Tài khoản không có role
+- **WHEN** tài khoản không được gán role đăng nhập thành công
+- **THEN** role trong session là null và `permissions` là object rỗng
+
+#### Scenario: Hoạt động gia hạn session hiện có
+- **WHEN** một request đến ứng dụng với session hợp lệ và chưa hết hạn
+- **THEN** response gia hạn cookie của session và thời hạn session được lưu thêm 7 ngày
+
+#### Scenario: Session hết hạn do không hoạt động
+- **WHEN** 7 ngày trôi qua mà không có request gia hạn session
+- **THEN** session không thể xác thực các request tiếp theo
+
+### Requirement: Danh tính của session và đăng xuất
+Hệ thống MUST cung cấp danh tính hiện tại của nhân sự đã xác thực và MUST cho phép họ đăng xuất bằng cách vô hiệu hóa session phía server và xóa cookie session.
+
+#### Scenario: Lấy danh tính hiện tại
+- **WHEN** request với session hợp lệ yêu cầu danh tính hiện tại
+- **THEN** hệ thống trả về `id`, `email`, `name`, `avatar_url`, `tenantId`, `role` và `permissions`
+
+#### Scenario: Danh tính không khớp session
+- **WHEN** request `/api/v1/auth/me` không có session hợp lệ, không xác định được tài khoản hoặc danh tính nhận được có user ID khác user ID trong session
+- **THEN** hệ thống trả lỗi và không trả danh tính của tài khoản khác
+
+#### Scenario: Cache danh tính hiện tại
+- **WHEN** request hợp lệ yêu cầu danh tính hiện tại và chưa có danh tính trong cache
+- **THEN** hệ thống đọc danh tính tài khoản đang hoạt động từ PostgreSQL, lưu vào cache Redis trong 60 giây và cập nhật role, `tenantId` cùng `permissions` trong session Redis
+
+#### Scenario: Đọc danh tính từ cache
+- **WHEN** request hợp lệ yêu cầu danh tính hiện tại và danh tính còn trong cache
+- **THEN** hệ thống trả về danh tính từ cache, không truy vấn PostgreSQL và không cập nhật session
+
+#### Scenario: Đồng bộ thông tin session khi tài khoản thay đổi
+- **WHEN** role, tenant, trạng thái hoặc quyền thay đổi trong thời gian danh tính còn trong cache mà thao tác thay đổi không xóa cache danh tính
+- **THEN** `/me` có thể chưa phản ánh thay đổi trong tối đa 60 giây; request đọc lại PostgreSQL sau đó cập nhật session nếu tài khoản vẫn hoạt động
+
+#### Scenario: Hạ gói khi đang đăng nhập
+- **WHEN** gói của tenant bị hạ trong lúc danh tính người dùng còn trong cache
+- **THEN** `/me` được trả quyền cũ cho đến khi cache hết hạn (tối đa 60 giây), sau đó trả quyền theo gói mới
+- **AND** nếu tài khoản vẫn đủ điều kiện truy cập thì session được giữ nguyên, người dùng không phải đăng nhập lại
+
+#### Scenario: Đăng xuất vô hiệu hóa session
+- **WHEN** nhân sự đã xác thực đăng xuất
+- **THEN** session bị vô hiệu hóa, cookie bị xóa và việc dùng lại session đó không thể xác thực request tiếp theo
+
+### Requirement: Bảo vệ cookie session
+Cookie session MUST có thuộc tính HTTP-only và MUST chỉ được truyền qua HTTPS trong production. Chính sách cross-site MUST phù hợp với cấu hình frontend và backend được triển khai.
+
+#### Scenario: Cookie trong production
+- **WHEN** cookie session được cấp trong production qua HTTPS
+- **THEN** cookie có các thuộc tính HttpOnly và Secure
+
+### Requirement: Lỗi nơi lưu session
+Hệ thống MUST từ chối xác thực khi Redis không thể lấy hoặc lưu session cần thiết cho việc xác thực.
+
+#### Scenario: Redis không khả dụng
+- **WHEN** Redis không khả dụng trong thao tác cần session
+- **THEN** hệ thống không xác thực request bằng session không thể truy cập hoặc chưa được lưu
+
+### Requirement: Cập nhật hồ sơ cá nhân
+Hệ thống MUST cho tài khoản đang hoạt động với session hợp lệ cập nhật tên và `avatar_url` của chính mình, xác định tài khoản từ session thay vì tin ID do client cung cấp. `avatar_url` MUST cho phép null và mặc định null khi chưa có avatar. Hệ thống MUST NOT cho cập nhật email, role, tenant hoặc trạng thái qua thao tác này.
+
+#### Scenario: Cập nhật hồ sơ
+- **WHEN** nhân sự gửi tên hợp lệ hoặc URL avatar hợp lệ
+- **THEN** hệ thống lưu các trường được gửi, xóa cache danh tính, làm mất hiệu lực cache danh sách người dùng và trả về `name`, `avatar_url` mới
+
+#### Scenario: Xóa avatar
+- **WHEN** nhân sự gửi `avatar_url` là null
+- **THEN** hệ thống lưu avatar là null
+
+#### Scenario: Từ chối cập nhật không hợp lệ
+- **WHEN** request không có session hợp lệ, tên rỗng, URL không hợp lệ hoặc yêu cầu thay đổi trường không được phép
+- **THEN** hệ thống từ chối request và không thay đổi hồ sơ
+
+#### Scenario: Danh tính không khớp khi cập nhật hồ sơ
+- **WHEN** tài khoản được yêu cầu cập nhật không khớp tài khoản trong session hoặc tài khoản trong session không còn hoạt động
+- **THEN** hệ thống trả lỗi và không thay đổi hồ sơ
+
+### Requirement: Khôi phục mật khẩu qua Gmail
+Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email và gửi liên kết đặt lại qua Gmail cho tài khoản đang hoạt động. Token MUST khó đoán, có thời hạn, chỉ sử dụng một lần và không được trả trong response yêu cầu khôi phục. Response MUST NOT tiết lộ tài khoản có tồn tại hay không.
+
+#### Scenario: Yêu cầu khôi phục
+- **WHEN** người dùng gửi email hợp lệ để yêu cầu khôi phục
+- **THEN** hệ thống trả phản hồi chung cho cả email có và không có tài khoản đủ điều kiện
+- **AND** gửi liên kết đặt lại tới email của tài khoản đang hoạt động nếu có
+
+#### Scenario: Vượt giới hạn yêu cầu
+- **WHEN** một email gửi quá 3 yêu cầu trong 15 phút
+- **THEN** hệ thống trả cùng phản hồi chung và không gửi thêm liên kết
+
+#### Scenario: Gửi email thất bại
+- **WHEN** việc gửi liên kết bị lỗi
+- **THEN** hệ thống xóa token vừa tạo và vẫn trả phản hồi chung
+
+#### Scenario: Đặt lại bằng liên kết hợp lệ
+- **WHEN** người dùng gửi token hợp lệ chưa sử dụng cùng mật khẩu mới hợp lệ
+- **THEN** hệ thống lưu mật khẩu mới dưới dạng băm và token không thể sử dụng lại
+
+#### Scenario: Token không hợp lệ
+- **WHEN** token không hợp lệ, hết hạn hoặc đã sử dụng
+- **THEN** hệ thống từ chối đặt lại và không thay đổi mật khẩu
+
+### Requirement: Đổi mật khẩu khi đã xác thực
+Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ đổi mật khẩu của chính mình sau khi xác minh mật khẩu hiện tại, xác định tài khoản từ session thay vì tin ID do client cung cấp; mật khẩu mới MUST được xác thực và lưu dưới dạng băm. Sau khi đổi thành công, hệ thống MUST hủy session hiện tại và xóa cookie để người dùng đăng nhập lại.
+
+#### Scenario: Đổi mật khẩu thành công
+- **WHEN** nhân sự cung cấp mật khẩu hiện tại đúng và mật khẩu mới hợp lệ
+- **THEN** hệ thống lưu mật khẩu mới dưới dạng băm
+- **AND** hủy session hiện tại, xóa cookie và từ chối sử dụng lại session đó cho request tiếp theo
+- **AND** người dùng phải đăng nhập lại để tiếp tục dùng các API yêu cầu xác thực
+
+#### Scenario: Từ chối đổi mật khẩu
+- **WHEN** session không hợp lệ, mật khẩu hiện tại sai hoặc mật khẩu mới không hợp lệ
+- **THEN** hệ thống từ chối yêu cầu và giữ nguyên mật khẩu
+
+#### Scenario: Danh tính không khớp khi đổi mật khẩu
+- **WHEN** tài khoản được yêu cầu đổi mật khẩu không khớp tài khoản trong session hoặc tài khoản trong session không còn hoạt động
+- **THEN** hệ thống trả lỗi và không thay đổi mật khẩu
+
+### Requirement: Mã lỗi xác thực
+Lỗi nghiệp vụ auth MUST trả HTTP 401 kèm trường `code` để frontend ánh xạ: `AUTH_INVALID_CREDENTIALS`, `AUTH_INVALID_CURRENT_PASSWORD`, `AUTH_INVALID_SESSION`, `AUTH_SESSION_UNAVAILABLE` hoặc `AUTH_INVALID_RESET_LINK`.
+
+#### Scenario: Sai mật khẩu hiện tại
+- **WHEN** người dùng đổi mật khẩu với mật khẩu hiện tại không đúng
+- **THEN** hệ thống trả 401 với `code` là `AUTH_INVALID_CURRENT_PASSWORD`
+
+### Requirement: Xét tenant trước
+Sau khi email và mật khẩu đúng, hệ thống MUST xét trạng thái tenant trước. Tài khoản không thuộc tenant (SUPERADMIN) bỏ qua bước này.
+
+#### Scenario: Tenant ngừng hoạt động hoặc đã xóa
+- **WHEN** user thuộc tenant `INACTIVE` hoặc `DELETED` đăng nhập, kể cả ADMIN
+- **THEN** đăng nhập bị từ chối
+
+#### Scenario: Thông báo tenant ngừng hoạt động
+- **WHEN** user thuộc tenant `INACTIVE` đăng nhập đúng email và mật khẩu
+- **THEN** hệ thống trả `401` với `code` là `AUTH_TENANT_INACTIVE`
+
+#### Scenario: SUPERADMIN
+- **WHEN** SUPERADMIN `ACTIVE` đăng nhập
+- **THEN** đăng nhập thành công
+
+### Requirement: Xét user sau
+Tenant `ACTIVE` MUST chỉ cho user `ACTIVE` đăng nhập; user `RETAINED` MUST bị từ chối. Tenant `EXCEEDED` MUST chỉ cho ADMIN `ACTIVE` và user `RETAINED`. User `INACTIVE` hoặc `DELETED` MUST bị từ chối.
+
+#### Scenario: Tenant hoạt động
+- **WHEN** user `ACTIVE` của tenant `ACTIVE` đăng nhập
+- **THEN** đăng nhập thành công
+
+#### Scenario: RETAINED khi tenant hoạt động
+- **WHEN** user `RETAINED` của tenant `ACTIVE` đăng nhập
+- **THEN** đăng nhập bị từ chối
+
+#### Scenario: ADMIN và user được giữ lại
+- **WHEN** ADMIN `ACTIVE` hoặc user `RETAINED` của tenant `EXCEEDED` đăng nhập
+- **THEN** đăng nhập thành công
+
+#### Scenario: User không được chọn
+- **WHEN** user thường `ACTIVE` của tenant `EXCEEDED` đăng nhập
+- **THEN** đăng nhập bị từ chối
+
+#### Scenario: User không hoạt động
+- **WHEN** user `INACTIVE` hoặc `DELETED` đăng nhập
+- **THEN** đăng nhập bị từ chối
+
+### Requirement: Áp dụng cho session đang mở
+Session đang mở MUST tuân theo cùng luật và mất hiệu lực chậm nhất 60 giây sau khi tenant hoặc user không còn đủ điều kiện.
+
+#### Scenario: Tenant chuyển EXCEEDED
+- **WHEN** user thường chưa được giữ lại đang có session và quá 60 giây sau khi tenant thành `EXCEEDED`
+- **THEN** request tiếp theo trả `401`

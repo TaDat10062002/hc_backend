@@ -70,7 +70,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     await client.connect();
     await client.query(`CREATE SCHEMA "${schema}"`);
     await client.query(`SET search_path TO "${schema}"`);
-    await client.query(`CREATE TYPE user_status AS ENUM ('ACTIVE','INACTIVE','DELETED'); CREATE TYPE tenant_status AS ENUM ('ACTIVE','INACTIVE','DELETED');
+    await client.query(`CREATE TYPE user_status AS ENUM ('ACTIVE','INACTIVE','DELETED','RETAINED'); CREATE TYPE tenant_status AS ENUM ('ACTIVE','INACTIVE','DELETED','EXCEEDED');
       CREATE TABLE tenants(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, email text NOT NULL, slug text NOT NULL, status tenant_status NOT NULL DEFAULT 'ACTIVE', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE roles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),code text NOT NULL,name text NOT NULL,description text); CREATE UNIQUE INDEX roles_code_key ON roles(code);
       CREATE TABLE users(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid REFERENCES tenants(id),role_id uuid REFERENCES roles(id) ON DELETE RESTRICT,status user_status NOT NULL DEFAULT 'ACTIVE', email text NOT NULL UNIQUE, name text NOT NULL,password_hash text NOT NULL, avatar_url text,email_verified_at timestamptz,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now());
@@ -79,7 +79,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       CREATE TABLE packages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),code varchar(100) NOT NULL UNIQUE,name varchar(150) NOT NULL,description text,max_users int NOT NULL,status package_status NOT NULL DEFAULT 'ACTIVE',created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
       CREATE TABLE system_permissions(code varchar(100) PRIMARY KEY,name varchar(150),description text,group_code varchar(40),display_order int);
       CREATE TABLE package_permissions(package_id uuid REFERENCES packages(id),permission_code varchar(100) REFERENCES system_permissions(code),PRIMARY KEY(package_id,permission_code));
-      CREATE TABLE tenant_registrations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid UNIQUE REFERENCES tenants(id),package_id uuid REFERENCES packages(id),status tenant_registration_status DEFAULT 'ACTIVE',created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),started_at timestamptz,ended_at timestamptz);`);
+      CREATE TABLE tenant_registrations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid UNIQUE REFERENCES tenants(id),package_id uuid REFERENCES packages(id),status tenant_registration_status DEFAULT 'ACTIVE',created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),started_at timestamptz,ended_at timestamptz,downgrade_failed_at timestamptz);`);
     await client.query(
       await readFile(
         'prisma/migrations/20261124050000_add_tenant_rbac/migration.sql',
@@ -163,7 +163,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       await client.end();
     }
   });
-  it('registers sixteen operations and tenant parameter only on SUPERADMIN routes', () => {
+  it('registers eighteen operations and tenant parameter only on SUPERADMIN routes', () => {
     const doc = SwaggerModule.createDocument(
       app,
       new DocumentBuilder().addCookieAuth('helpcenter.sid').build(),
@@ -173,7 +173,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     );
     expect(
       paths.reduce((n, [, methods]) => n + Object.keys(methods).length, 0),
-    ).toBe(16);
+    ).toBe(18);
     for (const [path, methods] of paths)
       for (const operation of Object.values(methods)) {
         expect(operation?.security).toContainEqual({ 'helpcenter.sid': [] });
@@ -268,6 +268,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
     );
     expect(response.status).toBe(403);
     expect(response.body.code).toBe('AUTHZ_ROLE_REQUIRED');
+    await client.query('UPDATE users SET role_id=null WHERE id=$1', [plain]);
   });
   it('validates input, rejects tenant selection, and isolates resources', async () => {
     for (const body of [
@@ -427,7 +428,14 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       B: true,
       C: true,
     });
-    for (const id of [admin, superadmin, plain])
+    // ADMIN hệ thống nhận toàn bộ quyền của tenant.
+    expect((await auth.findIdentityById(admin))?.permissions).toEqual({
+      A: true,
+      B: true,
+      C: true,
+      D: true,
+    });
+    for (const id of [superadmin, plain])
       expect((await auth.findIdentityById(id))?.permissions).toEqual({});
     await client.query(
       "DELETE FROM tenant_permissions WHERE tenant_id=$1 AND permission_code='D'",
@@ -662,7 +670,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
   it('keeps snapshot source, checks metadata conflicts, and rolls back failed permission writes', async () => {
     const ctx = await rbac.resolve(admin, false);
     expect(
-      (await actor(api().get('/api/v1/tenant/permissions'))).body.data.map(
+      (await actor(api().get('/api/v1/tenant/permissions'))).body.data.items.map(
         (p: { code: string }) => p.code,
       ),
     ).toEqual(['A', 'B', 'C', 'D']);
@@ -673,7 +681,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
           superadmin,
         )
       ).body.data,
-    ).toEqual([]);
+    ).toEqual({ items: [], totalPermissions: 0 });
     const first = await rbac.create(ctx, {
       code: 'UNIQUE_TEST',
       name: 'First',
