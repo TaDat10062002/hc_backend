@@ -32,6 +32,7 @@
     "test:rbac-db": "node --env-file=.env scripts/test-tenant-rbac-migration.mjs"
   },
   "dependencies": {
+    "@nestjs/bullmq": "^12.0.2",
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.1.0",
     "@nestjs/core": "^12.0.1",
@@ -42,10 +43,12 @@
     "@supabase/supabase-js": "^2.119.0",
     "@types/express-session": "^1.19.0",
     "argon2": "^0.45.2",
+    "bullmq": "^6.7.13",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "connect-redis": "^10.0.0",
     "express-session": "^1.19.0",
+    "ioredis": "^6.1.1",
     "nodemailer": "^10.4.1",
     "pg": "^8.23.1",
     "redis": "^6.3.1",

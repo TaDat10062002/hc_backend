@@ -106,8 +106,11 @@ model tenant_registrations {
   updated_at DateTime                   @default(now()) @db.Timestamptz(6)
   started_at DateTime?                  @db.Timestamptz(6)
   ended_at   DateTime?                  @db.Timestamptz(6)
+  downgrade_failed_at DateTime?         @db.Timestamptz(6)
   packages   packages                   @relation(fields: [package_id], references: [id], onUpdate: NoAction)
   tenants    tenants                    @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+
+  @@index([package_id, ended_at], map: "tenant_registrations_expiry_idx", where: raw("((status = 'ACTIVE'::tenant_registration_status) AND (downgrade_failed_at IS NULL))"))
 }
 
 /// Activation dates are constrained by tenant_registrations_activation_dates_check in SQL migrations.

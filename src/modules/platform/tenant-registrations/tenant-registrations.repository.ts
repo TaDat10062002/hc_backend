@@ -22,14 +22,50 @@ const detailInclude = {
   },
 } as const;
 
+const EXPIRED_BATCH_SIZE = 100;
+
 @Injectable()
 export class TenantRegistrationsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  // Viết SQL với 'ACTIVE' là hằng số: nếu truyền tham số, Postgres không dùng được
+  // partial index tenant_registrations_expiry_idx và sẽ quét toàn bảng.
+  async findExpiredProIds(now: Date) {
+    const pro = await this.prisma.packages.findUnique({
+      where: { code: 'HC_PRO' },
+      select: { id: true },
+    });
+    if (!pro) return [];
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "tenant_registrations"
+      WHERE "package_id" = ${pro.id}::uuid
+        AND "status" = 'ACTIVE'
+        AND "downgrade_failed_at" IS NULL
+        AND "ended_at" < ${now}
+      ORDER BY "ended_at" ASC
+      LIMIT ${EXPIRED_BATCH_SIZE}
+    `;
+    return rows.map((row) => row.id);
+  }
+
+  markDowngradeFailed(id: string, now: Date) {
+    return this.prisma.tenant_registrations.updateMany({
+      where: {
+        id,
+        status: 'ACTIVE',
+        ended_at: { lt: now },
+        packages: { is: { code: 'HC_PRO' } },
+      },
+      data: { downgrade_failed_at: now },
+    });
+  }
+
+  // Có expiredBefore (tác vụ tự động): trả null nếu đăng ký không còn quá hạn.
   changePackage(
     id: string,
     code: 'HC_FREE' | 'HC_PRO',
     period?: { startedAt: Date; endedAt: Date },
+    expiredBefore?: Date,
   ) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "tenant_registrations" WHERE "id" = ${id}::uuid FOR UPDATE`;
@@ -37,6 +73,16 @@ export class TenantRegistrationsRepository {
         where: { id },
         include: detailInclude,
       });
+      if (
+        expiredBefore &&
+        !(
+          row?.status === 'ACTIVE' &&
+          row.packages.code === 'HC_PRO' &&
+          row.ended_at &&
+          row.ended_at < expiredBefore
+        )
+      )
+        return null;
       if (!row)
         throw tenantRegistrationError(
           TenantRegistrationErrorCode.NOT_FOUND,
@@ -121,6 +167,7 @@ export class TenantRegistrationsRepository {
           package_id: target.id,
           started_at: code === 'HC_FREE' ? now : period!.startedAt,
           ended_at: code === 'HC_FREE' ? null : period!.endedAt,
+          downgrade_failed_at: null,
           updated_at: now,
         },
         include: detailInclude,

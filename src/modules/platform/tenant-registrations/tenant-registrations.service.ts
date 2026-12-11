@@ -90,12 +90,27 @@ export class TenantRegistrationsService {
       period = { startedAt, endedAt };
     }
     const row = await this.repository.changePackage(id, code, period);
-    await this.invalidateCache();
-    // Chuyển gói có thể đổi trạng thái tenant.
-    await this.redis.client.incr('tenants:cache:version');
-    // Nâng gói có thể đưa user RETAINED về ACTIVE.
-    await this.redis.client.incr('users:cache:version');
-    return this.detail(row);
+    await this.invalidatePackageChangeCaches();
+    // Không truyền expiredBefore nên luôn có dòng trả về.
+    return this.detail(row!);
+  }
+
+  findExpiredIds() {
+    return this.repository.findExpiredProIds(new Date());
+  }
+
+  async downgradeExpired(id: string) {
+    const row = await this.repository.changePackage(
+      id,
+      'HC_FREE',
+      undefined,
+      new Date(),
+    );
+    if (row) await this.invalidatePackageChangeCaches();
+  }
+
+  async markDowngradeFailed(id: string) {
+    await this.repository.markDowngradeFailed(id, new Date());
   }
 
   async create(dto: CreateTenantRegistrationDto) {
@@ -326,6 +341,14 @@ export class TenantRegistrationsService {
 
   private async cacheVersion(): Promise<string> {
     return (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
+  }
+
+  private async invalidatePackageChangeCaches(): Promise<void> {
+    await this.invalidateCache();
+    // Chuyển gói có thể đổi trạng thái tenant.
+    await this.redis.client.incr('tenants:cache:version');
+    // Nâng gói có thể đưa user RETAINED về ACTIVE.
+    await this.redis.client.incr('users:cache:version');
   }
 
   private async invalidateCache(): Promise<void> {

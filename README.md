@@ -272,6 +272,22 @@ Mã được trim và chuyển thành chữ hoa như lúc tạo. `permissionCode
 
 `PATCH /api/v1/packages/:id/status` chỉ nhận `{ "status": "INACTIVE" }` hoặc `ACTIVE` và không sửa nội dung gói. `DELETE /api/v1/packages/:id` chỉ xóa cứng gói INACTIVE không có tenant nào tham chiếu, bất kể trạng thái tenant; trường hợp còn ACTIVE hoặc có tenant trả 409. Xóa gói xóa liên kết quyền nhưng giữ nguyên danh mục quyền gốc. Hiện chưa có API gán hoặc đổi gói cho tenant.
 
+### Tự động hạ gói Pro hết hạn
+
+Khi backend chạy, queue BullMQ `expired-package-downgrade` quét mỗi 60 giây, lấy tối đa 100 đăng ký `ACTIVE` + `HC_PRO` có `ended_at` đã qua (hết hạn lâu nhất trước) và hạ từng đăng ký về `HC_FREE`, cho kết quả giống `POST /api/v1/tenant-registrations/:id/downgrade`. Code nằm trong `src/modules/platform/tenant-registrations/processors/`.
+
+Mỗi đăng ký được thử tối đa 3 lần. Nếu vẫn lỗi, cột `downgrade_failed_at` được ghi và các lượt quét sau bỏ qua đăng ký đó. Tìm các đăng ký cần xử lý thủ công:
+
+```sql
+SELECT id, tenant_id, ended_at, downgrade_failed_at
+FROM tenant_registrations
+WHERE downgrade_failed_at IS NOT NULL;
+```
+
+Sau khi sửa nguyên nhân (xem log lỗi), hạ gói bằng API trên (dấu lỗi tự được xóa), hoặc đặt `downgrade_failed_at = NULL` để tác vụ thử lại.
+
+Redis dùng cho hàng đợi nên đặt `maxmemory-policy noeviction` để job không bị xóa khi đầy bộ nhớ.
+
 ### Hồ sơ và mật khẩu
 
 Sau khi áp dụng migration `add_user_avatar_url`, tài khoản có session hợp lệ dùng `PATCH /api/v1/auth/update-profile` với `name` và/hoặc `avatar_url`; gửi `avatar_url: null` để xóa avatar. Không thể sửa email qua API này. `GET /api/v1/auth/me` trả hồ sơ mới sau khi cập nhật.

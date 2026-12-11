@@ -1,3 +1,4 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { Logger, type INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -7,6 +8,10 @@ import request from 'supertest';
 import { AppModule } from '../../../app.module.js';
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
+import {
+  EXPIRED_DOWNGRADE_QUEUE,
+  ExpiredDowngradeProcessor,
+} from '../../platform/tenant-registrations/processors/expired-downgrade.processor.js';
 import { AuthService } from '../auth.service.js';
 import { SessionService } from '../services/session.service.js';
 import { testIdentity } from './authorization-test.providers.js';
@@ -35,6 +40,10 @@ describe('Protection of every application route', () => {
       .useValue({})
       .overrideProvider(RedisService)
       .useValue({ client: {} })
+      .overrideProvider(getQueueToken(EXPIRED_DOWNGRADE_QUEUE))
+      .useValue({})
+      .overrideProvider(ExpiredDowngradeProcessor)
+      .useValue({})
       .overrideProvider(SessionService)
       .useValue({})
       .overrideProvider(AuthService)

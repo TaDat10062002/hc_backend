@@ -14,10 +14,12 @@ import { TenantRegistrationsModule } from './modules/platform/tenant-registratio
 import { UsersModule } from './modules/platform/users/users.module.js';
 import { TenantRbacModule } from './modules/platform/tenant-rbac/tenant-rbac.module.js';
 import { WorkspaceModule } from './modules/workspace/workspace.module.js';
+import { QueueModule } from './infrastructure/queue/queue.module.js';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
+    QueueModule,
     AuthModule,
     SystemPermissionsModule,
     PackagesModule,

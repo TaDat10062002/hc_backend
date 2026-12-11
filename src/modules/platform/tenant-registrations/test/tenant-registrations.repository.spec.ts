@@ -46,7 +46,7 @@ describe('TenantRegistrationsRepository', () => {
     expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(2);
     expect(tx.tenant_permissions.createMany).not.toHaveBeenCalled();
     const downgradeData = tx.tenant_registrations.update.mock.calls[1][0].data;
-    expect(downgradeData).toEqual({ package_id: packageId, started_at: expect.any(Date), ended_at: null, updated_at: expect.any(Date) });
+    expect(downgradeData).toEqual({ package_id: packageId, started_at: expect.any(Date), ended_at: null, downgrade_failed_at: null, updated_at: expect.any(Date) });
     expect(downgradeData.started_at).toEqual(downgradeData.updated_at);
     expect(Math.abs(downgradeData.started_at.getTime() - Date.now())).toBeLessThan(1000);
     expect(tx.tenants.updateMany).not.toHaveBeenCalled();
@@ -108,7 +108,7 @@ describe('TenantRegistrationsRepository', () => {
     transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
     await repository.changePackage(id, 'HC_PRO', period);
     expect(tx.tenant_permissions.createMany).toHaveBeenCalledWith({ data: [{ tenant_id: tenantId, permission_code: 'read', name: 'Read', description: 'Read', group_code: 'user', display_order: 1 }] });
-    expect(tx.tenant_registrations.update).toHaveBeenCalledWith(expect.objectContaining({ data: { package_id: packageId, started_at: period.startedAt, ended_at: period.endedAt, updated_at: expect.any(Date) } }));
+    expect(tx.tenant_registrations.update).toHaveBeenCalledWith(expect.objectContaining({ data: { package_id: packageId, started_at: period.startedAt, ended_at: period.endedAt, downgrade_failed_at: null, updated_at: expect.any(Date) } }));
     tx.tenant_registrations.findUnique.mockResolvedValueOnce(null);
     await expect(repository.changePackage(id, 'HC_PRO', period)).rejects.toThrow('not found');
     tx.tenant_registrations.findUnique.mockResolvedValueOnce({ id, status: 'PENDING', tenant_id: tenantId, packages: { code: 'HC_FREE' } });
@@ -145,7 +145,7 @@ describe('TenantRegistrationsRepository', () => {
     expect(outcomes.map((item) => item.status)).toEqual(['fulfilled', 'rejected']);
     expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(1);
     expect(tx.tenant_registrations.update).toHaveBeenCalledWith(expect.objectContaining({
-      data: { package_id: packageId, started_at: period.startedAt, ended_at: period.endedAt, updated_at: expect.any(Date) },
+      data: { package_id: packageId, started_at: period.startedAt, ended_at: period.endedAt, downgrade_failed_at: null, updated_at: expect.any(Date) },
     }));
     expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(1);
   });
@@ -172,6 +172,65 @@ describe('TenantRegistrationsRepository', () => {
     });
     await expect(repository.changePackage(id, 'HC_PRO', period)).rejects.toThrow('write failed');
     expect(stored).toEqual({ packageCode: 'HC_FREE', permissions: ['old'] });
+  });
+
+  it('finds at most 100 overdue Pro registrations, oldest first, skipping failed ones', async () => {
+    const findPackage = vi.fn().mockResolvedValue({ id: packageId });
+    const queryRaw = vi.fn().mockResolvedValue([{ id }]);
+    const target = new TenantRegistrationsRepository({
+      packages: { findUnique: findPackage },
+      $queryRaw: queryRaw,
+    } as unknown as PrismaService);
+    const now = new Date('2026-12-11T07:00:00Z');
+    await expect(target.findExpiredProIds(now)).resolves.toEqual([id]);
+    expect(findPackage).toHaveBeenCalledWith({ where: { code: 'HC_PRO' }, select: { id: true } });
+    const [strings, ...values] = queryRaw.mock.calls[0];
+    const sql = (strings as string[]).join('?').replace(/\s+/g, ' ').trim();
+    expect(sql).toBe(`SELECT "id" FROM "tenant_registrations" WHERE "package_id" = ?::uuid AND "status" = 'ACTIVE' AND "downgrade_failed_at" IS NULL AND "ended_at" < ? ORDER BY "ended_at" ASC LIMIT ?`);
+    expect(values).toEqual([packageId, now, 100]);
+    findPackage.mockResolvedValueOnce(null);
+    await expect(target.findExpiredProIds(now)).resolves.toEqual([]);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('downgrades automatically only while the registration is still overdue', async () => {
+    const now = new Date('2026-12-11T07:00:00Z');
+    const overdue = { id, status: 'ACTIVE', tenant_id: tenantId, ended_at: new Date('2026-12-11T06:59:00Z'), packages: { code: 'HC_PRO' } };
+    const tx = {
+      $queryRaw: vi.fn(),
+      tenant_registrations: { findUnique: vi.fn().mockResolvedValue(overdue), update: vi.fn().mockResolvedValue({ id }) },
+      packages: { findUnique: vi.fn().mockResolvedValue({ id: packageId, max_users: 5, package_permissions: [] }) },
+      users: { count: vi.fn().mockResolvedValue(1) },
+      tenants: { updateMany: vi.fn() },
+      tenant_permissions: { deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    transaction.mockImplementation(async (callback: unknown) => (callback as (value: typeof tx) => Promise<unknown>)(tx));
+    await expect(repository.changePackage(id, 'HC_FREE', undefined, now)).resolves.toEqual({ id });
+    const skipped = [
+      // Admin vừa gia hạn.
+      { ...overdue, ended_at: new Date('2027-12-11T00:00:00Z') },
+      // Admin đã hạ thủ công.
+      { ...overdue, ended_at: null, packages: { code: 'HC_FREE' } },
+      { ...overdue, status: 'PENDING' },
+      null,
+    ];
+    for (const row of skipped) {
+      tx.tenant_registrations.findUnique.mockResolvedValueOnce(row);
+      await expect(repository.changePackage(id, 'HC_FREE', undefined, now)).resolves.toBeNull();
+    }
+    expect(tx.tenant_registrations.update).toHaveBeenCalledTimes(1);
+    expect(tx.tenant_permissions.deleteMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a failed downgrade only while the registration is still overdue', async () => {
+    const updateMany = vi.fn();
+    const target = new TenantRegistrationsRepository({ tenant_registrations: { updateMany } } as unknown as PrismaService);
+    const now = new Date('2026-12-11T07:00:00Z');
+    await target.markDowngradeFailed(id, now);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id, status: 'ACTIVE', ended_at: { lt: now }, packages: { is: { code: 'HC_PRO' } } },
+      data: { downgrade_failed_at: now },
+    });
   });
 
   it('uses the database unique tenant key for concurrent creation', async () => {
