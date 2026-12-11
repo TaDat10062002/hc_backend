@@ -41,7 +41,7 @@ describe('GET /api/v1/system-permissions', () => {
     app.setGlobalPrefix('api/v1');
     app.use((req: Request, _res: Response, next: NextFunction) => {
       if (req.get('x-test-session'))
-        req.session = { userId: 'user-1' } as Request['session'];
+        req.session = { userId: 'user-1', save: (done: () => void) => done() } as unknown as Request['session'];
       next();
     });
     await app.init();

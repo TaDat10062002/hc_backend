@@ -12,6 +12,12 @@ export class SessionService {
   readonly middleware: ReturnType<typeof session>;
   readonly sameSite: 'lax' | 'strict' | 'none';
   readonly secure: boolean;
+  // Browsers only clear a cookie when these match the ones it was set with.
+  readonly cookieOptions: {
+    httpOnly: true;
+    secure: boolean;
+    sameSite: 'lax' | 'strict' | 'none';
+  };
 
   constructor(config: ConfigService, redis: RedisService) {
     const secret = config.get<string>('SESSION_SECRET');
@@ -29,6 +35,8 @@ export class SessionService {
       throw new Error('Cross-site cookies require HTTPS in production');
     }
 
+    this.cookieOptions = { httpOnly: true, secure: this.secure, sameSite };
+
     this.middleware = session({
       name: SESSION_COOKIE_NAME,
       secret,
@@ -36,12 +44,7 @@ export class SessionService {
       resave: false,
       saveUninitialized: false,
       rolling: true,
-      cookie: {
-        httpOnly: true,
-        secure: this.secure,
-        sameSite,
-        maxAge: SESSION_MAX_AGE,
-      },
+      cookie: { ...this.cookieOptions, maxAge: SESSION_MAX_AGE },
     });
   }
 }

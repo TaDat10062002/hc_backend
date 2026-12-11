@@ -129,7 +129,7 @@ Hệ thống MUST cho tài khoản đang hoạt động với session hợp lệ
 - **THEN** hệ thống trả lỗi và không thay đổi hồ sơ
 
 ### Requirement: Khôi phục mật khẩu qua Gmail
-Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email và gửi liên kết đặt lại qua Gmail cho tài khoản đang hoạt động. Token MUST khó đoán, có thời hạn, chỉ sử dụng một lần và không được trả trong response yêu cầu khôi phục. Response MUST NOT tiết lộ tài khoản có tồn tại hay không.
+Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email và gửi liên kết đặt lại qua Gmail cho tài khoản đang hoạt động. Mật khẩu mới MUST dài từ 12 đến 128 ký tự. Token MUST khó đoán, có thời hạn, chỉ sử dụng một lần và không được trả trong response yêu cầu khôi phục. Response MUST NOT tiết lộ tài khoản có tồn tại hay không.
 
 #### Scenario: Yêu cầu khôi phục
 - **WHEN** người dùng gửi email hợp lệ để yêu cầu khôi phục
@@ -153,7 +153,7 @@ Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email v�
 - **THEN** hệ thống từ chối đặt lại và không thay đổi mật khẩu
 
 ### Requirement: Đổi mật khẩu khi đã xác thực
-Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ đổi mật khẩu của chính mình sau khi xác minh mật khẩu hiện tại, xác định tài khoản từ session thay vì tin ID do client cung cấp; mật khẩu mới MUST được xác thực và lưu dưới dạng băm. Sau khi đổi thành công, hệ thống MUST hủy session hiện tại và xóa cookie để người dùng đăng nhập lại.
+Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ đổi mật khẩu của chính mình sau khi xác minh mật khẩu hiện tại, xác định tài khoản từ session thay vì tin ID do client cung cấp; mật khẩu mới MUST dài từ 12 đến 128 ký tự và được lưu dưới dạng băm. Sau khi đổi thành công, hệ thống MUST hủy session hiện tại và xóa cookie để người dùng đăng nhập lại.
 
 #### Scenario: Đổi mật khẩu thành công
 - **WHEN** nhân sự cung cấp mật khẩu hiện tại đúng và mật khẩu mới hợp lệ
@@ -170,7 +170,11 @@ Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ �
 - **THEN** hệ thống trả lỗi và không thay đổi mật khẩu
 
 ### Requirement: Mã lỗi xác thực
-Lỗi nghiệp vụ auth MUST trả HTTP 401 kèm trường `code` để frontend ánh xạ: `AUTH_INVALID_CREDENTIALS`, `AUTH_INVALID_CURRENT_PASSWORD`, `AUTH_INVALID_SESSION`, `AUTH_SESSION_UNAVAILABLE` hoặc `AUTH_INVALID_RESET_LINK`.
+Lỗi nghiệp vụ auth MUST trả HTTP 401 kèm trường `code` để frontend ánh xạ: `AUTH_INVALID_CREDENTIALS`, `AUTH_ACCOUNT_UNAVAILABLE`, `AUTH_TENANT_INACTIVE`, `AUTH_TENANT_DELETED`, `AUTH_TENANT_LIMIT_EXCEEDED`, `AUTH_INVALID_CURRENT_PASSWORD`, `AUTH_INVALID_SESSION`, `AUTH_SESSION_UNAVAILABLE` hoặc `AUTH_INVALID_RESET_LINK`. Mã lỗi theo trạng thái tenant hoặc user MUST chỉ được trả sau khi email và mật khẩu đúng.
+
+#### Scenario: Sai thông tin đăng nhập
+- **WHEN** email không tồn tại hoặc mật khẩu sai, bất kể trạng thái tenant và user
+- **THEN** hệ thống trả 401 với `code` là `AUTH_INVALID_CREDENTIALS`
 
 #### Scenario: Sai mật khẩu hiện tại
 - **WHEN** người dùng đổi mật khẩu với mật khẩu hiện tại không đúng
@@ -184,8 +188,12 @@ Sau khi email và mật khẩu đúng, hệ thống MUST xét trạng thái tena
 - **THEN** đăng nhập bị từ chối
 
 #### Scenario: Thông báo tenant ngừng hoạt động
-- **WHEN** user thuộc tenant `INACTIVE` đăng nhập đúng email và mật khẩu
+- **WHEN** user thuộc tenant `INACTIVE` đăng nhập đúng email và mật khẩu, bất kể trạng thái user
 - **THEN** hệ thống trả `401` với `code` là `AUTH_TENANT_INACTIVE`
+
+#### Scenario: Thông báo tenant đã xóa
+- **WHEN** user thuộc tenant `DELETED` đăng nhập đúng email và mật khẩu, bất kể trạng thái user
+- **THEN** hệ thống trả `401` với `code` là `AUTH_TENANT_DELETED`
 
 #### Scenario: SUPERADMIN
 - **WHEN** SUPERADMIN `ACTIVE` đăng nhập
@@ -200,7 +208,7 @@ Tenant `ACTIVE` MUST chỉ cho user `ACTIVE` đăng nhập; user `RETAINED` MUST
 
 #### Scenario: RETAINED khi tenant hoạt động
 - **WHEN** user `RETAINED` của tenant `ACTIVE` đăng nhập
-- **THEN** đăng nhập bị từ chối
+- **THEN** đăng nhập bị từ chối với `code` là `AUTH_ACCOUNT_UNAVAILABLE`
 
 #### Scenario: ADMIN và user được giữ lại
 - **WHEN** ADMIN `ACTIVE` hoặc user `RETAINED` của tenant `EXCEEDED` đăng nhập
@@ -208,11 +216,11 @@ Tenant `ACTIVE` MUST chỉ cho user `ACTIVE` đăng nhập; user `RETAINED` MUST
 
 #### Scenario: User không được chọn
 - **WHEN** user thường `ACTIVE` của tenant `EXCEEDED` đăng nhập
-- **THEN** đăng nhập bị từ chối
+- **THEN** đăng nhập bị từ chối với `code` là `AUTH_TENANT_LIMIT_EXCEEDED`
 
 #### Scenario: User không hoạt động
-- **WHEN** user `INACTIVE` hoặc `DELETED` đăng nhập
-- **THEN** đăng nhập bị từ chối
+- **WHEN** user `INACTIVE` hoặc `DELETED` đăng nhập và tenant là `ACTIVE`, `EXCEEDED` hoặc user không thuộc tenant
+- **THEN** đăng nhập bị từ chối với `code` là `AUTH_ACCOUNT_UNAVAILABLE`
 
 ### Requirement: Áp dụng cho session đang mở
 Session đang mở MUST tuân theo cùng luật và mất hiệu lực chậm nhất 60 giây sau khi tenant hoặc user không còn đủ điều kiện.

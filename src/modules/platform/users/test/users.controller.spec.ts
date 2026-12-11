@@ -84,7 +84,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     app.setGlobalPrefix('api/v1');
     app.use((req: Request, _res: Response, next: NextFunction) => {
       if (req.get('x-session'))
-        req.session = { userId: id } as Request['session'];
+        req.session = { userId: id, save: (done: () => void) => done() } as unknown as Request['session'];
       next();
     });
     app.useGlobalPipes(

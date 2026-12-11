@@ -68,7 +68,7 @@ describe('Tenant registrations API', () => {
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
     app.use((req: Request, _res: Response, next: NextFunction) => {
-      if (req.get('x-test-session')) req.session = { userId: 'user-1' } as Request['session'];
+      if (req.get('x-test-session')) req.session = { userId: 'user-1', save: (done: () => void) => done() } as unknown as Request['session'];
       next();
     });
     app.useGlobalPipes(new ValidationPipe({

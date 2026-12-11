@@ -15,11 +15,11 @@ export class UpdatePasswordDto {
     description:
       'Mật khẩu mới, dài từ 12 đến 128 ký tự. Đổi thành công sẽ hủy session hiện tại.',
     example: 'new-strong-password',
-    minLength: 10,
+    minLength: 12,
     maxLength: 128,
     format: 'password',
   })
   @IsString()
-  @Length(10, 128)
+  @Length(12, 128)
   newPassword: string;
 }

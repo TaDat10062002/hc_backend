@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { authError, AuthErrorCode } from '../errors/auth-errors.js';
 import { ConfigService } from '@nestjs/config';
 import { hash } from 'argon2';
@@ -13,6 +13,8 @@ const digest = (value: string) =>
 
 @Injectable()
 export class PasswordResetService {
+  private readonly logger = new Logger(PasswordResetService.name);
+
   constructor(
     private readonly repository: AuthRepository,
     private readonly redis: RedisService,
@@ -21,7 +23,7 @@ export class PasswordResetService {
   ) {}
 
   async request(email: string) {
-    const normalized = email.trim().toLowerCase();
+    const normalized = email.trim();
     const gmailUser = this.config.get<string>('GMAIL_USER');
     const gmailPassword = this.config.get<string>('GMAIL_APP_PASSWORD');
     const frontendUrl = this.config.get<string>('PASSWORD_RESET_URL');
@@ -45,19 +47,27 @@ export class PasswordResetService {
     const key = `auth:reset:token:${digest(token)}`;
     url.searchParams.set('token', token);
     await this.redis.client.set(key, user.id, { EX: 900 });
-    try {
-      await this.email.send(
+    // Not awaited: the response time must not reveal whether the account exists.
+    void this.email
+      .send(
         { user: gmailUser, password: gmailPassword },
         {
           to: user.email,
           subject: 'Đặt lại mật khẩu Helpcenter',
           text: `Mở liên kết sau để đặt lại mật khẩu (có hiệu lực 15 phút): ${url.toString()}`,
         },
-      );
-    } catch {
-      await this.redis.client.del(key);
-    }
+      )
+      .catch(() => this.discardToken(key));
     return { success: true };
+  }
+
+  private async discardToken(key: string) {
+    this.logger.warn('Unable to send the password reset email.');
+    try {
+      await this.redis.client.del(key);
+    } catch {
+      this.logger.warn('Unable to delete the unsent password reset token.');
+    }
   }
 
   async reset(token: string, newPassword: string) {
