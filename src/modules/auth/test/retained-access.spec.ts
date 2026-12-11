@@ -27,7 +27,7 @@ describe('RETAINED accounts and tenant status', () => {
     repository as unknown as AuthRepository,
     redis,
   );
-  const send = vi.fn();
+  const send = vi.fn().mockResolvedValue(undefined);
   const reset = new PasswordResetService(
     repository as unknown as AuthRepository,
     redis,
@@ -63,7 +63,7 @@ describe('RETAINED accounts and tenant status', () => {
   it.each([
     ['ACTIVE', 'AUTH_ACCOUNT_UNAVAILABLE'],
     ['INACTIVE', 'AUTH_TENANT_INACTIVE'],
-    ['DELETED', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    ['DELETED', 'AUTH_TENANT_DELETED'],
   ])(
     'refuses login for a tenant that is %s without creating a session',
     async (tenantStatus, code) => {
@@ -83,7 +83,33 @@ describe('RETAINED accounts and tenant status', () => {
   );
 
   it.each([
-    ['INACTIVE', 'correct-password', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    ['INACTIVE', 'INACTIVE', 'AUTH_TENANT_INACTIVE'],
+    ['INACTIVE', 'DELETED', 'AUTH_TENANT_INACTIVE'],
+    ['DELETED', 'INACTIVE', 'AUTH_TENANT_DELETED'],
+    ['ACTIVE', 'INACTIVE', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    ['ACTIVE', 'RETAINED', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    ['EXCEEDED', 'INACTIVE', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    ['EXCEEDED', 'DELETED', 'AUTH_ACCOUNT_UNAVAILABLE'],
+    [null, 'INACTIVE', 'AUTH_ACCOUNT_UNAVAILABLE'],
+  ])(
+    'refuses login for tenant %s and user %s with %s',
+    async (tenantStatus, status, code) => {
+      repository.findByEmail.mockResolvedValue({ ...user, status });
+      repository.findIdentityById.mockResolvedValue({
+        ...user,
+        status,
+        tenantStatus,
+        role: null,
+      });
+      const context = { session: session() };
+      await expect(
+        auth.login(user.email, 'correct-password', context),
+      ).rejects.toMatchObject({ response: { code } });
+      expect(context.session.regenerate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
     ['INACTIVE', 'wrong-password', 'AUTH_INVALID_CREDENTIALS'],
     ['ACTIVE', 'wrong-password', 'AUTH_INVALID_CREDENTIALS'],
   ])('rejects a %s user using %s with %s', async (status, password, code) => {

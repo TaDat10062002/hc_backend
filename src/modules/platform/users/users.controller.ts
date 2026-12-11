@@ -170,9 +170,9 @@ export class UsersController {
 
   @Patch(':id')
   @ApiOperation({
-    summary: 'Rename a tenant user',
+    summary: 'Update the name and/or role of a tenant user',
     description:
-      'Accepts only name. The role, tenant and email cannot be changed. DELETED users cannot be renamed.',
+      'Accepts name and role_id (UUID), at least one of them. The role must belong to the tenant of the user or be a system role other than SUPERADMIN; a tenant keeps at most one ACTIVE ADMIN. Tenant and email cannot be changed. DELETED users cannot be updated, except that a DELETED ADMIN accepts role_id without name and stays DELETED.',
   })
   @ApiOkResponse({ content: response(user) })
   @ResponseMessage('User updated successfully')

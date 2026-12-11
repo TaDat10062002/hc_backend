@@ -305,7 +305,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
         kind === 'create'
           ? { ...create, role_id: adminRoleId }
           : kind === 'promote'
-            ? { kind: 'update' as const, data: { role: 'ADMIN' as const } }
+            ? { kind: 'update' as const, data: { role_id: adminRoleId } }
             : kind === 'activate'
               ? { kind: 'status' as const, status: 'ACTIVE' as const }
               : { kind: 'restore' as const };
@@ -316,6 +316,70 @@ describe('UsersRepository (mock transactions; no database)', () => {
       expect(tx.users.update).not.toHaveBeenCalled();
     },
   );
+
+  it('changes the role using a role of the same tenant or a system role', async () => {
+    await perform(
+      repository,
+      { kind: 'update', data: { role_id: adminRoleId } },
+      id,
+    );
+    expect(tx.roles.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: adminRoleId,
+        OR: [{ tenant_id: tenant }, { tenant_id: null }],
+      },
+      select: { id: true, code: true },
+    });
+    expect(tx.users.update.mock.lastCall?.[0].data).toMatchObject({
+      role_id: adminRoleId,
+    });
+  });
+
+  it('rejects promoting to ADMIN when another ADMIN is ACTIVE', async () => {
+    competingAdmin = { id: 'other' };
+    await expect(
+      perform(repository, { kind: 'update', data: { role_id: adminRoleId } }, id),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(tx.users.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [null, 404],
+    [{ id: editorRoleId, code: 'SUPERADMIN' }, 400],
+  ])('rejects updating to role %j without writing', async (role, status) => {
+    tx.roles.findFirst.mockResolvedValue(role);
+    await expect(
+      perform(repository, { kind: 'update', data: { role_id: editorRoleId } }, id),
+    ).rejects.toMatchObject({ status });
+    expect(tx.users.update).not.toHaveBeenCalled();
+  });
+
+  it('changes the role of a DELETED ADMIN without restoring it', async () => {
+    current!.status = 'DELETED';
+    current!.roles.code = 'ADMIN';
+    await perform(
+      repository,
+      { kind: 'update', data: { role_id: editorRoleId } },
+      id,
+    );
+    expect(tx.users.update.mock.lastCall?.[0].data).toEqual({
+      role_id: editorRoleId,
+      updated_at: expect.any(Date),
+    });
+  });
+
+  it('rejects renaming a DELETED ADMIN, even with a new role', async () => {
+    current!.status = 'DELETED';
+    current!.roles.code = 'ADMIN';
+    await expect(
+      perform(
+        repository,
+        { kind: 'update', data: { name: 'New', role_id: editorRoleId } },
+        id,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(tx.users.update).not.toHaveBeenCalled();
+  });
 
   it('excludes the edited ADMIN itself and permits editing its information', async () => {
     current!.roles.code = 'ADMIN';
@@ -473,7 +537,7 @@ describe('UsersRepository (mock transactions; no database)', () => {
         kind === 'create'
           ? { ...create, role_id: adminRoleId }
           : kind === 'promote'
-            ? { kind: 'update' as const, data: { role: 'ADMIN' as const } }
+            ? { kind: 'update' as const, data: { role_id: adminRoleId } }
             : kind === 'activate'
               ? { kind: 'status' as const, status: 'ACTIVE' as const }
               : { kind: 'restore' as const };

@@ -84,7 +84,23 @@ describe('PasswordResetService', () => {
     expect(await service.request('user@example.com')).toEqual({
       success: true,
     });
-    expect(client.del).toHaveBeenCalledWith(client.set.mock.calls[0][0]);
+    await vi.waitFor(() =>
+      expect(client.del).toHaveBeenCalledWith(client.set.mock.calls[0][0]),
+    );
+  });
+
+  it('responds without waiting for the email to be sent', async () => {
+    repository.findByEmail.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.com',
+      status: 'ACTIVE',
+    });
+    sendMail.mockReturnValueOnce(new Promise(() => {}));
+    await expect(service.request('user@example.com')).resolves.toEqual({
+      success: true,
+    });
+    expect(sendMail).toHaveBeenCalledOnce();
+    expect(client.del).not.toHaveBeenCalled();
   });
 
   it('checks Gmail and reset URL configuration before the rate limit', async () => {

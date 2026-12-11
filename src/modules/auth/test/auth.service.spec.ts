@@ -313,7 +313,7 @@ describe('AuthService', () => {
     ).resolves.toBe('user-1');
   });
 
-  it('rejects incorrect credentials and inactive accounts', async () => {
+  it('rejects incorrect credentials and unknown accounts', async () => {
     findByEmail.mockResolvedValue({
       id: 'user-1',
       status: 'ACTIVE',
@@ -321,14 +321,6 @@ describe('AuthService', () => {
     });
     await expect(
       auth.authenticate('user@example.com', 'wrong'),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
-    findByEmail.mockResolvedValue({
-      id: 'user-1',
-      status: 'INACTIVE',
-      password_hash: passwordHash,
-    });
-    await expect(
-      auth.authenticate('user@example.com', 'correct-password'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     findByEmail.mockResolvedValue(null);
     await expect(

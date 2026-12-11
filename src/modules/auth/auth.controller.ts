@@ -11,7 +11,10 @@ import {
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
 import { Public } from './decorators/public.decorator.js';
-import { SESSION_COOKIE_NAME } from './services/session.service.js';
+import {
+  SESSION_COOKIE_NAME,
+  SessionService,
+} from './services/session.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { UpdatePasswordDto } from './dto/update-password.dto.js';
@@ -35,6 +38,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly passwordReset: PasswordResetService,
+    private readonly sessions: SessionService,
   ) {}
 
   @Public()
@@ -132,7 +136,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     await this.auth.updatePassword(req, body.currentPassword, body.newPassword);
-    res.clearCookie(SESSION_COOKIE_NAME);
+    res.clearCookie(SESSION_COOKIE_NAME, this.sessions.cookieOptions);
   }
 
   @Post('logout')
@@ -150,6 +154,6 @@ export class AuthController {
   @ResponseMessage('Đăng xuất thành công')
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     await this.auth.logout(req);
-    res.clearCookie(SESSION_COOKIE_NAME);
+    res.clearCookie(SESSION_COOKIE_NAME, this.sessions.cookieOptions);
   }
 }

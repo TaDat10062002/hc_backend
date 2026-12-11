@@ -3,6 +3,7 @@ import { SwaggerModule } from '@nestjs/swagger';
 import { AuthController } from '../auth.controller.js';
 import { AuthService } from '../auth.service.js';
 import { PasswordResetService } from '../services/password-reset.service.js';
+import { SessionService } from '../services/session.service.js';
 
 describe('Auth Swagger bodies', () => {
   it('documents required and optional fields for every auth request body', async () => {
@@ -11,6 +12,7 @@ describe('Auth Swagger bodies', () => {
       providers: [
         { provide: AuthService, useValue: {} },
         { provide: PasswordResetService, useValue: {} },
+        { provide: SessionService, useValue: {} },
       ],
     }).compile();
     const app = module.createNestApplication();

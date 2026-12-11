@@ -11,12 +11,24 @@ const IDENTITY_CACHE_TTL_SECONDS = 60;
 
 interface SessionContext {
   session?: Session & Partial<SessionData>;
-  // Set when identity was read from the database during this request.
-  identityRefreshed?: boolean;
 }
 
-const accountUnavailable = () =>
-  authError(AuthErrorCode.ACCOUNT_UNAVAILABLE, 'Account is unavailable');
+// Tenant status is reported first; the user status only when the tenant allows it.
+function loginRefusal(tenantStatus: string | null, userStatus?: string) {
+  if (tenantStatus === 'INACTIVE')
+    return authError(AuthErrorCode.TENANT_INACTIVE, 'Tenant is inactive');
+  if (tenantStatus === 'DELETED')
+    return authError(AuthErrorCode.TENANT_DELETED, 'Tenant has been deleted');
+  if (tenantStatus === 'EXCEEDED' && userStatus && isUsableStatus(userStatus))
+    return authError(
+      AuthErrorCode.TENANT_LIMIT_EXCEEDED,
+      'Tenant has exceeded its package limit',
+    );
+  return authError(
+    AuthErrorCode.ACCOUNT_UNAVAILABLE,
+    'Account is unavailable',
+  );
+}
 
 export type Identity = Awaited<ReturnType<AuthService['currentUser']>>;
 
@@ -40,16 +52,9 @@ export class AuthService {
     const userId = await this.authenticate(email, password);
     const identity = await this.currentUser(userId).catch(async (error) => {
       if (!(error instanceof UnauthorizedException)) throw error;
-      // The password is correct, so the account or tenant status refused it.
+      // The password is correct, so the tenant or user status refused it.
       const user = await this.repository.findIdentityById(userId);
-      if (user?.tenantStatus === 'INACTIVE')
-        throw authError(AuthErrorCode.TENANT_INACTIVE, 'Tenant is inactive');
-      if (user?.tenantStatus === 'EXCEEDED')
-        throw authError(
-          AuthErrorCode.TENANT_LIMIT_EXCEEDED,
-          'Tenant has exceeded its package limit',
-        );
-      throw accountUnavailable();
+      throw loginRefusal(user?.tenantStatus ?? null, user?.status);
     });
     await new Promise<void>((resolve, reject) => {
       session.regenerate((error) => (error ? reject(error) : resolve()));
@@ -76,17 +81,7 @@ export class AuthService {
     if (!context.session?.userId) {
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
-    const session = context.session;
-    const identity = await this.resolveIdentity(session.userId!, context);
-    // The guard may have refreshed the cache earlier in this same request.
-    if (!context.identityRefreshed) return identity;
-    session.tenantId = identity.tenantId;
-    session.role = identity.role;
-    session.permissions = identity.permissions;
-    await new Promise<void>((resolve, reject) => {
-      session.save((error) => (error ? reject(error) : resolve()));
-    });
-    return identity;
+    return this.resolveIdentity(context.session.userId, context);
   }
 
   async resolveIdentity(
@@ -94,11 +89,18 @@ export class AuthService {
     context?: SessionContext,
   ): Promise<Identity> {
     const key = `auth:identity:${userId}`;
+    let cachedIdentity: Identity | undefined;
     try {
       const cached = await this.redis.client.get(key);
-      if (cached) return JSON.parse(cached) as Identity;
+      if (cached) cachedIdentity = JSON.parse(cached) as Identity;
     } catch {
       this.logger.warn('Unable to read the identity cache.');
+    }
+    if (cachedIdentity) {
+      if (cachedIdentity.id !== userId) {
+        throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
+      }
+      return cachedIdentity;
     }
 
     let identity: Identity;
@@ -108,7 +110,6 @@ export class AuthService {
       if (error instanceof UnauthorizedException) throw error;
       throw identityUnavailableError(error);
     }
-    if (context) context.identityRefreshed = true;
 
     try {
       await this.redis.client.set(key, JSON.stringify(identity), {
@@ -117,7 +118,22 @@ export class AuthService {
     } catch {
       this.logger.warn('Unable to write the identity cache.');
     }
+    await this.syncSession(identity, context?.session);
     return identity;
+  }
+
+  // Keeps the session copy up to date whenever the database has been read.
+  private async syncSession(
+    identity: Identity,
+    session?: SessionContext['session'],
+  ) {
+    if (session?.userId !== identity.id) return;
+    session.tenantId = identity.tenantId;
+    session.role = identity.role;
+    session.permissions = identity.permissions;
+    await new Promise<void>((resolve, reject) => {
+      session.save((error) => (error ? reject(error) : resolve()));
+    });
   }
 
   async logout(context: SessionContext): Promise<void> {
@@ -180,6 +196,7 @@ export class AuthService {
     await this.logout(context);
   }
 
+  // Verifies credentials only; login checks tenant and user status afterwards.
   async authenticate(email: string, password: string): Promise<string> {
     const user = await this.repository.findByEmail(email);
     if (!user) {
@@ -195,8 +212,6 @@ export class AuthService {
     if (!valid) {
       throw authError(AuthErrorCode.INVALID_CREDENTIALS, 'Invalid credentials');
     }
-    // Checked after the password so a wrong one never reveals the status.
-    if (!isUsableStatus(user.status)) throw accountUnavailable();
     return user.id;
   }
 

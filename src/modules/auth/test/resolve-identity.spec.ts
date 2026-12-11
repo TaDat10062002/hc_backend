@@ -23,25 +23,31 @@ describe('AuthService.resolveIdentity', () => {
 
   it('returns the cached identity without reading the database', async () => {
     get.mockResolvedValue(JSON.stringify(identity));
-    const context = {};
+    const save = vi.fn();
+    const context = { session: { userId: 'user-1', save } } as never;
     await expect(auth.resolveIdentity('user-1', context)).resolves.toEqual(
       identity,
     );
     expect(findIdentityById).not.toHaveBeenCalled();
-    expect(context).toEqual({});
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('answers 401 when the cached identity belongs to another user', async () => {
+    get.mockResolvedValue(JSON.stringify({ ...identity, id: 'user-2' }));
+    await expect(auth.resolveIdentity('user-1')).rejects.toMatchObject({
+      status: 401,
+      response: { code: 'AUTH_INVALID_SESSION' },
+    });
+    expect(findIdentityById).not.toHaveBeenCalled();
   });
 
   it('loads and caches the identity for 60 seconds on a miss', async () => {
-    const context = {};
-    await expect(auth.resolveIdentity('user-1', context)).resolves.toEqual(
-      identity,
-    );
+    await expect(auth.resolveIdentity('user-1')).resolves.toEqual(identity);
     expect(set).toHaveBeenCalledWith(
       'auth:identity:user-1',
       JSON.stringify(identity),
       { EX: 60 },
     );
-    expect(context).toEqual({ identityRefreshed: true });
   });
 
   it('treats a Redis read failure as a miss and ignores a write failure', async () => {
@@ -50,12 +56,13 @@ describe('AuthService.resolveIdentity', () => {
     await expect(auth.resolveIdentity('user-1')).resolves.toEqual(identity);
   });
 
-  it('still syncs the session when the guard refreshed the cache first', async () => {
+  it('syncs the session whenever the identity is read from the database', async () => {
+    findIdentityById.mockResolvedValue({ ...identity, role: 'EDITOR' });
     const save = vi.fn((done: () => void) => done());
-    const context = { session: { userId: 'user-1', save } } as never;
+    const context = {
+      session: { userId: 'user-1', role: 'OLD', save },
+    } as never;
     await auth.resolveIdentity('user-1', context);
-    get.mockResolvedValue(JSON.stringify({ ...identity, role: 'EDITOR' }));
-    await auth.currentSession(context);
     expect(save).toHaveBeenCalledOnce();
     expect(context).toMatchObject({ session: { role: 'EDITOR' } });
   });

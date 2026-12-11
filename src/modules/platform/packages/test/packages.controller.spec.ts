@@ -92,7 +92,7 @@ describe('Packages API', () => {
     app.useGlobalFilters(new HttpExceptionFilter(app.get(HttpAdapterHost)));
     app.use((req: Request, _res: Response, next: NextFunction) => {
       if (req.get('x-test-session'))
-        req.session = { userId: 'user-1' } as Request['session'];
+        req.session = { userId: 'user-1', save: (done: () => void) => done() } as unknown as Request['session'];
       next();
     });
     app.useGlobalPipes(

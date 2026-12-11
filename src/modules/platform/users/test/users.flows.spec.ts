@@ -167,7 +167,7 @@ describe('Tenant user API lifecycle without database', () => {
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
     app.use((req: Request, _res: Response, next: NextFunction) => {
-      req.session = { userId: 'superadmin' } as Request['session'];
+      req.session = { userId: 'superadmin', save: (done: () => void) => done() } as unknown as Request['session'];
       next();
     });
     app.useGlobalPipes(

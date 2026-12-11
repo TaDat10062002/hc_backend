@@ -128,23 +128,35 @@ GET /api/v1/users MUST hỗ trợ page, limit, search theo tên hoặc email kh�
 - **WHEN** page/limit không là số nguyên dương, limit vượt 100, offset không an toàn, status hoặc tenant_id sai định dạng
 - **THEN** API trả 400
 
-### Requirement: Chỉ đổi tên user sau khi tạo
-PATCH /api/v1/users/:id MUST chỉ nhận name cho user chưa xóa, trim và không cho rỗng, cập nhật updated_at và dọn cache identity sau commit. SUPERADMIN MUST NOT đổi được role của user qua API này hoặc API khác; email, avatar_url, tenant_id và status cũng MUST NOT được sửa qua route này.
+### Requirement: Cập nhật tên và role của user
+PATCH /api/v1/users/:id MUST nhận name và role_id (ít nhất một trường) cho user chưa xóa, và chỉ nhận role_id cho ADMIN đã xóa (trạng thái giữ nguyên DELETED), cập nhật updated_at và dọn cache identity sau commit. name MUST được trim và không rỗng. role_id MUST là UUID của role thuộc tenant của user hoặc role hệ thống khác SUPERADMIN; mỗi tenant MUST có tối đa một ADMIN ACTIVE. email, avatar_url, tenant_id và status MUST NOT được sửa qua route này.
 
 #### Scenario: Đổi tên
-- **WHEN** SUPERADMIN gửi name hợp lệ cho user chưa xóa
+- **WHEN** SUPERADMIN chỉ gửi name hợp lệ cho user chưa xóa
 - **THEN** trả 200 với tên mới; role và tenant giữ nguyên
 
-#### Scenario: Gửi role
-- **WHEN** body chứa role_id hoặc role, kể cả kèm name hợp lệ, với user ở bất kỳ role hay trạng thái nào
-- **THEN** trả 400 và không thay đổi dữ liệu hay dọn cache identity
+#### Scenario: Đổi role
+- **WHEN** SUPERADMIN gửi role_id hợp lệ, có hoặc không kèm name, cho user chưa xóa
+- **THEN** trả 200 với role mới; tenant giữ nguyên
+
+#### Scenario: Role không được phép
+- **WHEN** role_id không tồn tại hoặc thuộc tenant khác
+- **THEN** trả 404 và không cập nhật; nếu role là SUPERADMIN thì trả 400
+
+#### Scenario: Trùng ADMIN
+- **WHEN** đổi user ACTIVE sang role ADMIN khi tenant đã có ADMIN ACTIVE khác
+- **THEN** trả 409 và giữ nguyên dữ liệu
 
 #### Scenario: Body không hợp lệ
-- **WHEN** body rỗng, name rỗng hoặc null, hoặc có email, avatar_url, tenant_id, status hay field lạ
+- **WHEN** body rỗng, name rỗng hoặc null, role_id null hoặc sai định dạng, hoặc có role, email, avatar_url, tenant_id, status hay field lạ
 - **THEN** trả 400 và không cập nhật một phần
 
+#### Scenario: Đổi role của ADMIN đã xóa
+- **WHEN** SUPERADMIN chỉ gửi role_id hợp lệ cho ADMIN DELETED
+- **THEN** trả 200 với role mới; user vẫn DELETED
+
 #### Scenario: User đã xóa
-- **WHEN** đổi tên user DELETED
+- **WHEN** cập nhật user DELETED không phải ADMIN, hoặc gửi name cho ADMIN DELETED
 - **THEN** trả 409 và giữ nguyên dữ liệu
 
 ### Requirement: Không chuyển tenant cho mọi role
