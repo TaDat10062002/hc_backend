@@ -123,11 +123,21 @@ export class UsersRepository {
   update(id: string, data: UpdateUserDto): Promise<UserRow> {
     return this.transaction(async (tx) => {
       const current = await this.lockUser(tx, 'platform', id);
-      this.checkStatus(current, false);
+      // ADMIN đã xóa vẫn được đổi sang quyền khác, nhưng không được đổi tên.
+      const deletedAdminRoleChange =
+        current.status === 'DELETED' &&
+        current.roles?.code === 'ADMIN' &&
+        data.role_id !== undefined &&
+        data.name === undefined;
+      if (!deletedAdminRoleChange) this.checkStatus(current, false);
+      const role =
+        data.role_id !== undefined
+          ? await this.findAssignableRole(tx, current.tenant_id!, data.role_id)
+          : undefined;
       await this.checkActiveAdmin(
         tx,
         current.tenant_id!,
-        current.roles?.code,
+        role ? role.code : current.roles?.code,
         current.status,
         id,
       );
@@ -135,6 +145,7 @@ export class UsersRepository {
         where: { id },
         data: {
           ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(role ? { role_id: role.id } : {}),
           updated_at: new Date(),
         },
         select: userSelect,

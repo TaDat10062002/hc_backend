@@ -429,8 +429,9 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     {},
     { name: null },
     { name: '  ' },
-    { role_id: '55555555-5555-4555-8555-555555555555' },
-    { name: 'New', role_id: '55555555-5555-4555-8555-555555555555' },
+    { role_id: null },
+    { role_id: '' },
+    { role_id: 'not-a-uuid' },
     { email: 'new@example.com' },
     { role: 'ADMIN' },
     { tenant_id: target },
@@ -443,6 +444,19 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .expect(400);
     expect(repository.update).not.toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { role_id: '55555555-5555-4555-8555-555555555555' },
+    { name: 'New', role_id: '55555555-5555-4555-8555-555555555555' },
+  ])('accepts PATCH body %j', async (body) => {
+    repository.update.mockResolvedValue(row());
+    await api()
+      .patch(`/api/v1/users/${id}`)
+      .set('x-session', 'yes')
+      .send(body)
+      .expect(200);
+    expect(repository.update).toHaveBeenCalledWith(id, body);
   });
 
   it('passes only the trimmed name to the update', async () => {
