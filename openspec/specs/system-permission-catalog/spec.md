@@ -11,7 +11,7 @@ Hệ thống MUST seed cố định đúng một bản ghi cho mỗi mã quyền
 
 #### Scenario: Khởi tạo danh mục
 - **WHEN** hệ thống được triển khai với danh mục quyền gốc
-- **THEN** có đủ 54 mã quyền dưới đây, không trùng mã và không có quyền quản trị nền tảng như `tenant.create` trong danh mục
+- **THEN** có đủ 68 mã quyền dưới đây, không trùng mã và không có quyền quản trị nền tảng như `tenant.create` trong danh mục
 
 | Nhóm | Mã quyền | Tên hiển thị |
 |---|---|---|
@@ -34,12 +34,16 @@ Hệ thống MUST seed cố định đúng một bản ghi cho mỗi mã quyền
 | Category | `category.update` | Sửa category |
 | Category | `category.delete` | Xóa mềm category |
 | Category | `category.restore` | Khôi phục category |
+| Category | `category.reorder` | Sắp xếp category |
+| Category | `category.purge` | Xóa vĩnh viễn category |
 | Section | `section.read` | Xem section |
 | Section | `section.create` | Tạo section |
 | Section | `section.update` | Sửa section |
 | Section | `section.delete` | Xóa mềm section |
 | Section | `section.restore` | Khôi phục section |
 | Section | `section.move` | Chuyển section sang category khác |
+| Section | `section.reorder` | Sắp xếp section |
+| Section | `section.purge` | Xóa vĩnh viễn section |
 | Bài viết | `article.create` | Tạo bài viết |
 | Bài viết | `article.read.own` | Xem bài viết của mình |
 | Bài viết | `article.read.all` | Xem mọi bài viết |
@@ -49,9 +53,19 @@ Hệ thống MUST seed cố định đúng một bản ghi cho mỗi mã quyền
 | Bài viết | `article.preview.all` | Xem trước mọi bài viết |
 | Bài viết | `article.delete.own` | Xóa mềm bài viết của mình |
 | Bài viết | `article.delete.all` | Xóa mềm mọi bài viết |
-| Bài viết | `article.restore` | Khôi phục bài viết |
+| Bài viết | `article.restore.own` | Khôi phục bài viết của mình |
+| Bài viết | `article.restore.all` | Khôi phục mọi bài viết |
 | Bài viết | `article.publish` | Xuất bản hoặc gỡ xuất bản bài viết |
-| Bài viết | `article.move` | Chuyển bài viết sang section khác |
+| Bài viết | `article.move.own` | Chuyển bài viết của mình sang section khác |
+| Bài viết | `article.move.all` | Chuyển mọi bài viết sang section khác |
+| Bài viết | `article.reorder` | Sắp xếp bài viết |
+| Bài viết | `article.revision.read.own` | Xem lịch sử bài viết của mình |
+| Bài viết | `article.revision.read.all` | Xem lịch sử mọi bài viết |
+| Bài viết | `article.revision.restore.own` | Khôi phục phiên bản bài viết của mình |
+| Bài viết | `article.revision.restore.all` | Khôi phục phiên bản mọi bài viết |
+| Bài viết | `article.purge.own` | Xóa vĩnh viễn bài viết của mình |
+| Bài viết | `article.purge.all` | Xóa vĩnh viễn mọi bài viết |
+| Bài viết | `article.change_owner` | Chuyển quyền sở hữu bài viết |
 | Duyệt bài | `review.submit.own` | Gửi hoặc rút duyệt bài viết của mình |
 | Duyệt bài | `review.submit.all` | Gửi hoặc rút duyệt mọi bài viết |
 | Duyệt bài | `review.queue.read` | Xem hàng đợi duyệt bài |
@@ -77,16 +91,20 @@ Danh mục MUST nhóm các quyền nội dung theo cấu trúc chức năng `cat
 - **WHEN** SUPERADMIN lấy danh mục quyền để dựng checkbox
 - **THEN** danh sách có riêng `category.delete`, `category.restore`, `section.delete` và `section.restore` với tên, mô tả ngắn và nhóm hiển thị tương ứng
 
+#### Scenario: Xem thùng rác
+- **WHEN** cần cấp quyền xem danh sách mục đã xóa mềm
+- **THEN** danh mục không có mã riêng; quyền khôi phục của loại nội dung đó bao gồm việc xem thùng rác
+
 ### Requirement: API đọc toàn bộ danh mục
 Hệ thống MUST cung cấp `GET /api/v1/system-permissions` và MUST chỉ cho phép SUPERADMIN gọi (tài khoản đang hoạt động, session hợp lệ). API MUST trả toàn bộ bản ghi, không phân trang hay lọc, theo thứ tự nhóm và thứ tự hiển thị ổn định, trong hợp đồng response chung `{ success, data, message }`.
 
 #### Scenario: SUPERADMIN lấy danh sách
 - **WHEN** tài khoản SUPERADMIN đang hoạt động gọi GET với session hợp lệ
-- **THEN** `data` là mảng 54 phần tử; mỗi phần tử có `code`, `name`, `description`, `groupCode`, `displayOrder` và kết quả được sắp xếp ổn định
+- **THEN** `data` là mảng 68 phần tử; mỗi phần tử có `code`, `name`, `description`, `groupCode`, `displayOrder` và kết quả được sắp xếp ổn định
 
 #### Scenario: Danh sách không phụ thuộc quyền đang được cấp
 - **WHEN** quyền trong bảng phân quyền vai trò hiện có thay đổi
-- **THEN** GET vẫn trả đầy đủ 54 bản ghi của danh mục quyền gốc
+- **THEN** GET vẫn trả đầy đủ 68 bản ghi của danh mục quyền gốc
 
 #### Scenario: Không có session hợp lệ
 - **WHEN** request GET thiếu session hợp lệ hoặc tài khoản không còn hoạt động

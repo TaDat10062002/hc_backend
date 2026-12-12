@@ -42,7 +42,7 @@ const endpoints: [Method, string, string, string[]][] = [
     'post',
     '/workspace/articles/:id/restore',
     'article.restore',
-    ['article.restore'],
+    ['article.restore.own', 'article.restore.all'],
   ],
   [
     'post',

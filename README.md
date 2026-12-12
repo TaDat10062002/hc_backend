@@ -30,7 +30,7 @@ Chỉ để kiểm thử phân quyền: trả `{ action, requiredPermissions, st
 | `GET /articles`, `GET /articles/:id` | `article.read.own` \| `article.read.all` |
 | `PATCH /articles/:id` | `article.update.own` \| `article.update.all` |
 | `DELETE /articles/:id` | `article.delete.own` \| `article.delete.all` |
-| `POST /articles/:id/restore` | `article.restore` |
+| `POST /articles/:id/restore` | `article.restore.own` \| `article.restore.all` |
 | `POST /articles/:id/publish` | `article.publish` |
 | `GET /articles/:id/preview` | `article.preview.own` \| `article.preview.all` |
 | `POST /categories` | `category.create` |
@@ -172,7 +172,7 @@ Mọi response JSON dùng `{ "success": boolean, "data": ..., "message": string 
 
 ### Danh mục quyền hệ thống cho giao diện tạo gói
 
-`GET /api/v1/system-permissions` chỉ cho tài khoản SUPERADMIN đang hoạt động với session hợp lệ gọi. API trả toàn bộ 54 quyền từ bảng `system_permissions`, theo thứ tự hiển thị, không có bộ lọc hoặc phân trang. Không có API tạo, sửa hoặc xóa danh mục. Thiếu session hoặc tài khoản không hoạt động trả 401; role khác SUPERADMIN trả 403.
+`GET /api/v1/system-permissions` chỉ cho tài khoản SUPERADMIN đang hoạt động với session hợp lệ gọi. API trả toàn bộ 68 quyền từ bảng `system_permissions`, theo thứ tự hiển thị, không có bộ lọc hoặc phân trang. Không có API tạo, sửa hoặc xóa danh mục. Thiếu session hoặc tài khoản không hoạt động trả 401; role khác SUPERADMIN trả 403.
 
 Sau khi xác minh tài khoản ở mỗi request, API đọc danh mục từ Redis. Cache miss sẽ đọc PostgreSQL rồi lưu kết quả dưới key `system-permissions:catalog:v6` trong 24 giờ. Giá trị Redis là JSON có dạng `{ "permissions": [...] }`, được xuống dòng và thụt lề để dễ kiểm tra; response API vẫn trả mảng quyền trong `data`. Khi sửa danh mục bằng migration, đổi phiên bản cache key hoặc chờ TTL hết để nhận dữ liệu mới.
 

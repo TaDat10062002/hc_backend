@@ -76,10 +76,15 @@ export class ArticlesController {
 
   @Post(':id/restore')
   @HttpCode(200)
-  @RequirePermissions('article.restore')
-  @ApiOperation({ summary: 'Cần quyền: article.restore' })
+  @RequireAnyPermission('article.restore.own', 'article.restore.all')
+  @ApiOperation({
+    summary: 'Cần một trong: article.restore.own, article.restore.all',
+  })
   restore(@Param('id', ParseUUIDPipe) _id: string) {
-    return stubResponse('article.restore', ['article.restore']);
+    return stubResponse('article.restore', [
+      'article.restore.own',
+      'article.restore.all',
+    ]);
   }
 
   @Post(':id/publish')
