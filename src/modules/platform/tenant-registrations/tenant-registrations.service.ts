@@ -139,7 +139,7 @@ export class TenantRegistrationsService {
     query: ListTenantRegistrationsQueryDto,
   ): Promise<RegistrationListResult> {
     const page = Number(query.page ?? 1);
-    const limit = Number(query.limit ?? 10);
+    const limit = Number(query.items_per_page ?? 10);
     if (
       !Number.isSafeInteger(page) ||
       !Number.isSafeInteger(limit) ||
@@ -307,6 +307,8 @@ export class TenantRegistrationsService {
         );
       await this.invalidateCache();
       await this.redis.client.incr('users:cache:version');
+      // Kích hoạt tạo snapshot quyền của tenant.
+      await this.redis.client.incr('tenant-rbac:cache:version');
       return {
         registration: this.detail(result.registration),
         admin: {
@@ -349,6 +351,8 @@ export class TenantRegistrationsService {
     await this.redis.client.incr('tenants:cache:version');
     // Nâng gói có thể đưa user RETAINED về ACTIVE.
     await this.redis.client.incr('users:cache:version');
+    // Chuyển gói thay snapshot quyền của tenant.
+    await this.redis.client.incr('tenant-rbac:cache:version');
   }
 
   private async invalidateCache(): Promise<void> {

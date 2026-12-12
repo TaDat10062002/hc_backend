@@ -51,11 +51,11 @@ describe('Tenants API', () => {
   it('serves the static ACTIVE route, follows exact cursors and does not cache pages', async () => {
     const item = row({ created_at: new Date('2026-11-20T00:00:00.123Z') });
     repository.listActive.mockResolvedValueOnce([item, row()]).mockResolvedValueOnce([item]).mockResolvedValueOnce([]);
-    const first = await api().get('/api/v1/tenants/active?limit=1').expect(200);
+    const first = await api().get('/api/v1/tenants/active?items_per_page=1').expect(200);
     expect(first.body.data.hasMore).toBe(true);
     expect(first.body.data.items[0]).not.toHaveProperty('cursor_time');
     const token = first.body.data.nextCursor;
-    const second = await api().get('/api/v1/tenants/active').query({ limit: 1, cursor: token }).expect(200);
+    const second = await api().get('/api/v1/tenants/active').query({ items_per_page: 1, cursor: token }).expect(200);
     expect(repository.listActive).toHaveBeenLastCalledWith(1, { v: 1, t: '2026-11-20T00:00:00.123000Z', id });
     expect(second.body.data.nextCursor).toBeNull();
     expect(second.body.data.hasMore).toBe(false);
@@ -64,7 +64,7 @@ describe('Tenants API', () => {
     expect(redis.client.get).not.toHaveBeenCalled();
   });
 
-  it.each(['limit=0', 'limit=101', 'limit=abc', 'cursor=bad', 'cursor=', 'status=ACTIVE', 'limit=1&limit=2'])('rejects invalid active query %s', async (query) => {
+  it.each(['items_per_page=0', 'items_per_page=101', 'items_per_page=abc', 'cursor=bad', 'cursor=', 'status=ACTIVE', 'items_per_page=1&items_per_page=2'])('rejects invalid active query %s', async (query) => {
     await api().get(`/api/v1/tenants/active?${query}`).expect(400);
     expect(repository.listActive).not.toHaveBeenCalled();
   });
@@ -206,13 +206,13 @@ describe('Tenants API', () => {
   });
 
   it('lists with combined filters, pagination and validation', async () => {
-    const result = await api().get('/api/v1/tenants?status=DELETED&search=acme&page=2&limit=5').expect(200);
+    const result = await api().get('/api/v1/tenants?status=DELETED&search=acme&page=2&items_per_page=5').expect(200);
     expect(repository.list).toHaveBeenCalledWith(2, 5, 'DELETED', 'acme');
     expect(result.body.data.pagination).toEqual({ page: 2, limit: 5, total: 1, totalPages: 1, hasPrevious: true, hasNext: false });
     repository.list.mockResolvedValueOnce([[], 0]);
     const empty = await api().get('/api/v1/tenants').expect(200);
     expect(empty.body.data.pagination).toEqual({ page: 1, limit: 10, total: 0, totalPages: 0, hasPrevious: false, hasNext: false });
-    for (const query of ['page=0', 'page=abc', 'limit=0', 'limit=101', 'status=UNKNOWN', 'extra=x'])
+    for (const query of ['page=0', 'page=abc', 'items_per_page=0', 'items_per_page=101', 'status=UNKNOWN', 'extra=x'])
       await api().get(`/api/v1/tenants?${query}`).expect(400);
   });
 

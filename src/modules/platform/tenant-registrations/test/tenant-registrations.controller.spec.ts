@@ -102,7 +102,7 @@ describe('Tenant registrations API', () => {
 
   it('caches repeated list and detail reads for one hour and rechecks authorization', async () => {
     const firstList = await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(200);
-    const secondList = await api().get('/api/v1/tenant-registrations?page=1&limit=10').set('x-test-session', '1').expect(200);
+    const secondList = await api().get('/api/v1/tenant-registrations?page=1&items_per_page=10').set('x-test-session', '1').expect(200);
     expect(secondList.body).toEqual(firstList.body);
     expect(repository.list).toHaveBeenCalledTimes(1);
     const firstDetail = await api().get(`/api/v1/tenant-registrations/${id}`).set('x-test-session', '1').expect(200);
@@ -118,7 +118,7 @@ describe('Tenant registrations API', () => {
   });
 
   it('separates list filters and normalizes search whitespace in cache keys', async () => {
-    for (const query of ['', 'page=2', 'limit=5', `tenantId=${tenantId}`, 'status=ACTIVE', 'search=pro']) {
+    for (const query of ['', 'page=2', 'items_per_page=5', `tenantId=${tenantId}`, 'status=ACTIVE', 'search=pro']) {
       await api().get(`/api/v1/tenant-registrations?${query}`).set('x-test-session', '1').expect(200);
     }
     await api().get('/api/v1/tenant-registrations?search=%20pro%20').set('x-test-session', '1').expect(200);
@@ -236,7 +236,7 @@ describe('Tenant registrations API', () => {
 
   it('lists filtered registrations with current email, package fields and pagination', async () => {
     repository.list.mockResolvedValueOnce([[row({ tenants: { email: 'new@acme.com' } })], 3]);
-    const result = await api().get(`/api/v1/tenant-registrations?page=2&limit=1&tenantId=${tenantId}&status=PENDING`)
+    const result = await api().get(`/api/v1/tenant-registrations?page=2&items_per_page=1&tenantId=${tenantId}&status=PENDING`)
       .set('x-test-session', '1').expect(200);
     expect(repository.list).toHaveBeenCalledWith(2, 1, tenantId, 'PENDING', undefined);
     expect(result.body.data.items[0]).toMatchObject({ tenantEmail: 'new@acme.com', package: { maxUsers: 15 } });
@@ -244,13 +244,13 @@ describe('Tenant registrations API', () => {
     repository.list.mockResolvedValueOnce([[], 0]);
     const empty = await api().get('/api/v1/tenant-registrations').set('x-test-session', '1').expect(200);
     expect(empty.body.data.pagination).toEqual({ page: 1, limit: 10, total: 0, totalPages: 0, hasPrevious: false, hasNext: false });
-    for (const query of ['page=0', 'limit=101', 'tenantId=bad', 'status=BAD', 'extra=x'])
+    for (const query of ['page=0', 'items_per_page=101', 'tenantId=bad', 'status=BAD', 'extra=x'])
       await api().get(`/api/v1/tenant-registrations?${query}`).set('x-test-session', '1').expect(400);
   });
 
   it('searches tenant email or package across the paginated list', async () => {
     repository.list.mockResolvedValueOnce([[row()], 2]);
-    const result = await api().get('/api/v1/tenant-registrations?page=2&limit=1&status=PENDING&search=%20pro%20')
+    const result = await api().get('/api/v1/tenant-registrations?page=2&items_per_page=1&status=PENDING&search=%20pro%20')
       .set('x-test-session', '1').expect(200);
     expect(repository.list).toHaveBeenCalledWith(2, 1, undefined, 'PENDING', 'pro');
     expect(result.body.data.pagination).toMatchObject({ total: 2, totalPages: 2 });

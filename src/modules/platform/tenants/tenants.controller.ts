@@ -129,7 +129,7 @@ export class TenantsController {
     }),
   })
   @ApiBadRequestResponse({
-    description: 'Invalid cursor, unsupported query, or limit outside 1–100.',
+    description: 'Invalid cursor, unsupported query, or items_per_page outside 1–100.',
   })
   @ResponseMessage('Active tenants retrieved successfully')
   listActive(@Query() query: ListActiveTenantsQueryDto) {

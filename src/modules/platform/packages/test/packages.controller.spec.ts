@@ -249,10 +249,10 @@ describe('Packages API', () => {
   });
 
   it.each([
-    'limit=101',
+    'items_per_page=101',
     'page=9007199254740992',
-    'limit=9007199254740992',
-    'page=9007199254740991&limit=2',
+    'items_per_page=9007199254740992',
+    'page=9007199254740991&items_per_page=2',
   ])('returns a pagination business code for %s', async (query) => {
     const response = await authed()
       .get(`/api/v1/packages?${query}`)
@@ -715,7 +715,7 @@ describe('Packages API', () => {
 
   it('lists with combined filters, stable order request and pagination', async () => {
     const response = await authed()
-      .get('/api/v1/packages?page=2&limit=1&status=ACTIVE&search=pro')
+      .get('/api/v1/packages?page=2&items_per_page=1&status=ACTIVE&search=pro')
       .set('x-test-session', '1')
       .expect(200);
     expect(repository.list).toHaveBeenCalledWith(2, 1, 'ACTIVE', 'pro');
@@ -743,7 +743,7 @@ describe('Packages API', () => {
     });
     repository.list.mockResolvedValue([[row()], 3]);
     const first = await authed()
-      .get('/api/v1/packages?page=1&limit=1')
+      .get('/api/v1/packages?page=1&items_per_page=1')
       .set('x-test-session', '1')
       .expect(200);
     expect(first.body.data.pagination).toMatchObject({
@@ -752,7 +752,7 @@ describe('Packages API', () => {
       hasNext: true,
     });
     const middle = await authed()
-      .get('/api/v1/packages?page=2&limit=1')
+      .get('/api/v1/packages?page=2&items_per_page=1')
       .set('x-test-session', '1')
       .expect(200);
     expect(middle.body.data.pagination).toMatchObject({
@@ -760,7 +760,7 @@ describe('Packages API', () => {
       hasNext: true,
     });
     const last = await authed()
-      .get('/api/v1/packages?page=3&limit=1')
+      .get('/api/v1/packages?page=3&items_per_page=1')
       .set('x-test-session', '1')
       .expect(200);
     expect(last.body.data.pagination).toMatchObject({
@@ -769,10 +769,10 @@ describe('Packages API', () => {
     });
     for (const query of [
       'page=0',
-      'limit=101',
+      'items_per_page=101',
       'status=DELETED',
       'page=abc',
-      'limit=0',
+      'items_per_page=0',
       'code=pro',
       'name=Pro',
     ])
@@ -797,7 +797,7 @@ describe('Packages API', () => {
 
   it('caches list queries and package details for one hour', async () => {
     const service = app.get(PackagesService);
-    const query = { page: '1', limit: '10', search: 'pro' };
+    const query = { page: '1', items_per_page: '10', search: 'pro' };
     await service.list(query);
     await service.list(query);
     expect(repository.list).toHaveBeenCalledOnce();

@@ -7,10 +7,15 @@ export class ListPackagesQueryDto {
   @Matches(/^[1-9]\d*$/)
   page?: string;
 
-  @ApiPropertyOptional({ example: 10, default: 10, maximum: 100 })
+  @ApiPropertyOptional({
+    default: 10,
+    minimum: 1,
+    maximum: 100,
+    description: 'Items per page (1–100).',
+  })
   @IsOptional()
   @Matches(/^[1-9]\d*$/)
-  limit?: string;
+  items_per_page?: string;
 
   @ApiPropertyOptional({ enum: ['ACTIVE', 'INACTIVE'] })
   @IsOptional()

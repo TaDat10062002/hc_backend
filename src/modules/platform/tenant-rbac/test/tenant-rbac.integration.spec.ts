@@ -286,9 +286,9 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       (await actor(api().get(`/api/v1/tenant/roles?tenant_id=${t}`))).status,
     ).toBe(400);
     for (const q of [
-      'limit=0',
-      'limit=101',
-      'limit=abc',
+      'items_per_page=0',
+      'items_per_page=101',
+      'items_per_page=abc',
       'page=0',
       'cursor=bad',
       'unknown=1',
@@ -297,8 +297,8 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
         400,
       );
     for (const q of [
-      'limit=0',
-      'limit=101',
+      'items_per_page=0',
+      'items_per_page=101',
       'cursor=bad',
       'page=1',
       'unknown=1',
@@ -519,7 +519,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
           .get('/api/v1/tenant/roles/cursor')
           .query({
             search: 'PAGE_',
-            limit: '2',
+            items_per_page: '2',
             ...(cursor ? { cursor } : {}),
           }),
       );

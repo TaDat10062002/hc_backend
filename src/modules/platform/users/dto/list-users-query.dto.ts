@@ -8,10 +8,15 @@ export class ListUsersQueryDto {
   @Matches(/^[1-9]\d*$/)
   page?: string;
 
-  @ApiPropertyOptional({ default: 10, maximum: 100 })
+  @ApiPropertyOptional({
+    default: 10,
+    minimum: 1,
+    maximum: 100,
+    description: 'Items per page (1–100).',
+  })
   @IsOptional()
   @Matches(/^[1-9]\d*$/)
-  limit?: string;
+  items_per_page?: string;
 
   @ApiPropertyOptional({
     description: 'Search name or email (case-insensitive).',
@@ -36,4 +41,21 @@ export class ListUsersQueryDto {
   @IsOptional()
   @IsUUID()
   tenant_id?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Only users holding this role.',
+  })
+  @IsOptional()
+  @IsUUID()
+  role_id?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Only users who can be given this role: not holding it, ADMIN left out.',
+  })
+  @IsOptional()
+  @IsUUID()
+  exclude_role_id?: string;
 }

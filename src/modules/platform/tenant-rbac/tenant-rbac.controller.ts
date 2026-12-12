@@ -104,7 +104,7 @@ function createRbacRoutes(platform: boolean) {
     @Get('roles')
     @ApiOperation({
       summary: 'List tenant roles with pagination and search',
-      description: 'Default page 1, default limit 20, maximum 100.',
+      description: 'Default page 1, default items_per_page 20, maximum 100.',
     })
     @ApiOkResponse({
       description: 'Envelope data: items and pagination metadata.',
@@ -128,7 +128,7 @@ function createRbacRoutes(platform: boolean) {
     @ApiOperation({
       summary: 'List tenant roles using a cursor',
       description:
-        'Includes the system ADMIN role and tenant roles. Default limit 20, maximum 100. Cursor must match tenant and search.',
+        'Includes the system ADMIN role and tenant roles. Default items_per_page 20, maximum 100. Cursor must match tenant and search.',
     })
     @ApiOkResponse({
       description: 'Envelope data: items, nextCursor, hasMore.',

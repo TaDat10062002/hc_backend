@@ -23,6 +23,8 @@ import {
 } from './errors/tenant-rbac-errors.js';
 
 const MAX_WRITE_ATTEMPTS = 3;
+const CACHE_VERSION_KEY = 'tenant-rbac:cache:version';
+const CACHE_TTL_SECONDS = 60 * 60;
 
 export interface RbacContext {
   actorId: string;
@@ -58,12 +60,14 @@ export class TenantRbacService {
   }
 
   permissions(ctx: RbacContext) {
-    return this.assignable(ctx.resolvedTenantId);
+    return this.cached(['permissions', ctx.resolvedTenantId], () =>
+      this.assignable(ctx.resolvedTenantId),
+    );
   }
 
   async list(ctx: RbacContext, query: ListQueryRolesDto) {
     const page = Number(query.page ?? 1);
-    const limit = Number(query.limit ?? 20);
+    const limit = Number(query.items_per_page ?? 20);
     if (
       !Number.isSafeInteger(page) ||
       !Number.isSafeInteger(limit) ||
@@ -78,64 +82,74 @@ export class TenantRbacService {
         400,
       );
     const search = query.search ?? '';
-    const [rows, total] = await this.repository.listRolesPage(
-      ctx.resolvedTenantId,
-      search,
-      page,
-      limit,
-    );
-    const totalPages = Math.ceil(total / limit);
-    return {
-      items: rows.map((row) => this.serialize(row)),
-      pagination: {
+    const tenant = ctx.resolvedTenantId;
+    return this.cached(['list', tenant, search, page, limit], async () => {
+      const [rows, total] = await this.repository.listRolesPage(
+        tenant,
+        search,
         page,
         limit,
-        total,
-        totalPages,
-        hasPrevious: page > 1,
-        hasNext: page < totalPages,
-      },
-    };
+      );
+      const totalPages = Math.ceil(total / limit);
+      return {
+        items: rows.map((row) => this.serialize(row)),
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages,
+          hasPrevious: page > 1,
+          hasNext: page < totalPages,
+        },
+      };
+    });
   }
 
   async listCursor(ctx: RbacContext, dto: ListRolesCursorDto) {
     const tenant = ctx.resolvedTenantId;
     const search = dto.search ?? '';
-    const limit = Number(dto.limit ?? 20);
+    const limit = Number(dto.items_per_page ?? 20);
     const cursor = decodeRoleCursor(dto.cursor, tenant, search);
-    const rows = await this.repository.listRolesCursor(
-      tenant,
-      search,
-      limit,
-      cursor,
+    return this.cached(
+      ['cursor', tenant, search, limit, dto.cursor ?? null],
+      async () => {
+        const rows = await this.repository.listRolesCursor(
+          tenant,
+          search,
+          limit,
+          cursor,
+        );
+        const hasMore = rows.length > limit;
+        const items = rows.slice(0, limit);
+        const last = items.at(-1);
+        return {
+          items: items.map((row) => this.serialize(row)),
+          hasMore,
+          nextCursor:
+            hasMore && last
+              ? encodeRoleCursor({
+                  v: 1,
+                  tenantId: tenant,
+                  search,
+                  timestamp: last.timestamp,
+                  id: last.id,
+                })
+              : null,
+        };
+      },
     );
-    const hasMore = rows.length > limit;
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return {
-      items: items.map((row) => this.serialize(row)),
-      hasMore,
-      nextCursor:
-        hasMore && last
-          ? encodeRoleCursor({
-              v: 1,
-              tenantId: tenant,
-              search,
-              timestamp: last.timestamp,
-              id: last.id,
-            })
-          : null,
-    };
   }
 
   async findOne(ctx: RbacContext, id: string) {
-    return this.repository.repeatableReadTransaction((tx) =>
-      this.detail(tx, ctx.resolvedTenantId, id),
+    return this.cached(['detail', ctx.resolvedTenantId, id], () =>
+      this.repository.repeatableReadTransaction((tx) =>
+        this.detail(tx, ctx.resolvedTenantId, id),
+      ),
     );
   }
 
   async create(ctx: RbacContext, dto: CreateRoleDto) {
-    return this.write(ctx, [], [], async (tx) => {
+    const result = await this.write(ctx, [], [], async (tx) => {
       await this.validatePermissions(
         tx,
         ctx.resolvedTenantId,
@@ -155,6 +169,8 @@ export class TenantRbacService {
         );
       return this.detail(tx, ctx.resolvedTenantId, role.id);
     });
+    await this.invalidateRoleCache();
+    return result;
   }
 
   async update(ctx: RbacContext, id: string, dto: UpdateRoleDto) {
@@ -197,12 +213,13 @@ export class TenantRbacService {
         identityChanged,
       };
     });
+    await this.invalidateRoleCache();
     if (result.identityChanged) await this.invalidate(result.affected);
     return result.data;
   }
 
-  deleteMany(ctx: RbacContext, ids: string[]) {
-    return this.write(ctx, ids, [], async (tx) => {
+  async deleteMany(ctx: RbacContext, ids: string[]) {
+    const result = await this.write(ctx, ids, [], async (tx) => {
       if (await this.repository.findUserByRoles(tx, ids))
         throw tenantRbacError(
           TenantRbacErrorCode.ROLE_IN_USE,
@@ -216,6 +233,8 @@ export class TenantRbacService {
       );
       return { deletedCount: result.count };
     });
+    await this.invalidateRoleCache();
+    return result;
   }
 
   async bulk(ctx: RbacContext, dto: BulkRoleDto, unassign: boolean) {
@@ -270,6 +289,42 @@ export class TenantRbacService {
     );
     await this.invalidate(dto.user_ids);
     return result.data;
+  }
+
+  // Redis lỗi thì đọc thẳng database. Version được lấy trước khi đọc database
+  // để dữ liệu cũ không bị lưu vào version mới.
+  private async cached<T>(
+    parts: unknown[],
+    load: () => Promise<T>,
+  ): Promise<T> {
+    let key: string | undefined;
+    try {
+      const version = (await this.redis.client.get(CACHE_VERSION_KEY)) ?? '0';
+      key = `tenant-rbac:${version}:${JSON.stringify(parts)}`;
+      const value = await this.redis.client.get(key);
+      if (value) return JSON.parse(value) as T;
+    } catch {
+      this.logger.warn('Unable to read the RBAC cache.');
+    }
+    const result = await load();
+    if (key) {
+      try {
+        await this.redis.client.set(key, JSON.stringify(result), {
+          EX: CACHE_TTL_SECONDS,
+        });
+      } catch {
+        this.logger.warn('Unable to write the RBAC cache.');
+      }
+    }
+    return result;
+  }
+
+  private async invalidateRoleCache() {
+    try {
+      await this.redis.client.incr(CACHE_VERSION_KEY);
+    } catch {
+      this.logger.warn('Unable to invalidate the RBAC cache after commit.');
+    }
   }
 
   private serialize(row: RoleRow) {

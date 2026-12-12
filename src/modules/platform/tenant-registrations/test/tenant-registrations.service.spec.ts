@@ -31,6 +31,7 @@ describe('TenantRegistrationsService', () => {
       'tenant-registrations:cache:version',
       'tenants:cache:version',
       'users:cache:version',
+      'tenant-rbac:cache:version',
     ]);
   });
 });

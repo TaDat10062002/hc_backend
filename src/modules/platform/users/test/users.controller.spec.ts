@@ -122,7 +122,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
 
   it('caches list and detail reads for one hour and checks current authorization on cache hits', async () => {
     const first = await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
-    const second = await api().get('/api/v1/users?page=1&limit=10').set('x-session', 'yes').expect(200);
+    const second = await api().get('/api/v1/users?page=1&items_per_page=10').set('x-session', 'yes').expect(200);
     expect(second.body).toEqual(first.body);
     expect(repository.list).toHaveBeenCalledTimes(1);
     const detail = await api().get(`/api/v1/users/${id}`).set('x-session', 'yes').expect(200);
@@ -141,7 +141,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
   });
 
   it('separates cache entries by pagination, tenant, status, search and user ID', async () => {
-    for (const query of ['', 'page=2', 'limit=5', `tenant_id=${tenant}`, 'status=DELETED', 'search=an']) {
+    for (const query of ['', 'page=2', 'items_per_page=5', `tenant_id=${tenant}`, 'status=DELETED', 'search=an']) {
       await api().get(`/api/v1/users?${query}`).set('x-session', 'yes').expect(200);
     }
     await api().get('/api/v1/users?search=%20an%20').set('x-session', 'yes').expect(200);
@@ -297,7 +297,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .set('x-session', 'yes')
       .query({
         page: 2,
-        limit: 5,
+        items_per_page: 5,
         tenant_id: tenant,
         status: 'DELETED',
         search: ' An ',
@@ -327,10 +327,46 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     expect(result.body.data.items[0]).not.toHaveProperty('password_hash');
   });
 
+  it('filters users holding a role', async () => {
+    await api()
+      .get('/api/v1/users')
+      .set('x-session', 'yes')
+      .query({ role_id: roleId })
+      .expect(200);
+    expect(repository.list).toHaveBeenCalledWith('platform', 1, 10, {
+      status: { not: 'DELETED' },
+      role_id: roleId,
+    });
+  });
+
+  it('filters users who can be given a role', async () => {
+    await api()
+      .get('/api/v1/users')
+      .set('x-session', 'yes')
+      .query({ exclude_role_id: roleId })
+      .expect(200);
+    expect(repository.list).toHaveBeenCalledWith('platform', 1, 10, {
+      AND: [
+        { status: { not: 'DELETED' } },
+        {
+          OR: [
+            { role_id: null },
+            {
+              role_id: { not: roleId },
+              roles: { is: { code: { notIn: ['ADMIN', 'SUPERADMIN'] } } },
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it.each([
     { page: '0' },
-    { limit: '101' },
-    { page: '9007199254740991', limit: '100' },
+    { items_per_page: '101' },
+    { page: '9007199254740991', items_per_page: '100' },
+    { role_id: 'bad' },
+    { exclude_role_id: 'bad' },
     { tenant_id: 'bad' },
     { status: 'UNKNOWN' },
     { unknown: 'x' },
@@ -759,7 +795,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       }
     expect(doc.components?.schemas?.ListUsersQueryDto).toBeUndefined(); // Swagger emits query parameters directly.
     const params = doc.paths['/api/v1/users']?.get?.parameters ?? [];
-    expect(params.map((p) => ('name' in p ? p.name : '')).sort()).toEqual(['limit', 'page', 'search', 'status', 'tenant_id']);
+    expect(params.map((p) => ('name' in p ? p.name : '')).sort()).toEqual(['exclude_role_id', 'items_per_page', 'page', 'role_id', 'search', 'status', 'tenant_id']);
     expect(JSON.stringify(doc.paths)).not.toContain('password_hash');
   });
 });

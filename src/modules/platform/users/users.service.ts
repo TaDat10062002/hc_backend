@@ -56,6 +56,19 @@ function statusWhere(
   return { status };
 }
 
+// User có thể được gán role: chưa giữ role này và không phải ADMIN.
+function assignableWhere(roleId: string): Prisma.usersWhereInput {
+  return {
+    OR: [
+      { role_id: null },
+      {
+        role_id: { not: roleId },
+        roles: { is: { code: { notIn: ['ADMIN', 'SUPERADMIN'] } } },
+      },
+    ],
+  };
+}
+
 type UserDetail = ReturnType<UsersService['detail']>;
 type UserListResult = {
   items: UserDetail[];
@@ -98,7 +111,7 @@ export class UsersService {
     query: ListUsersQueryDto,
   ): Promise<UserListResult> {
     const page = Number(query.page ?? 1),
-      limit = Number(query.limit ?? 10);
+      limit = Number(query.items_per_page ?? 10);
     const offset = (page - 1) * limit;
     if (
       !Number.isSafeInteger(page) ||
@@ -115,12 +128,13 @@ export class UsersService {
       );
     const search = query.search?.trim();
     const version = await this.cacheVersion();
-    const key = `users:list:${version}:${this.scopeKey(scope)}:${JSON.stringify([page, limit, query.tenant_id ?? null, query.status ?? null, search ?? null])}`;
+    const key = `users:list:${version}:${this.scopeKey(scope)}:${JSON.stringify([page, limit, query.tenant_id ?? null, query.status ?? null, search ?? null, query.role_id ?? null, query.exclude_role_id ?? null])}`;
     const cached = await this.redis.client.get(key);
     if (cached) return JSON.parse(cached) as UserListResult;
     const where: Prisma.usersWhereInput = {
       ...statusWhere(query.status),
       ...(query.tenant_id ? { tenant_id: query.tenant_id } : {}),
+      ...(query.role_id ? { role_id: query.role_id } : {}),
       ...(search
         ? {
             OR: [
@@ -134,7 +148,10 @@ export class UsersService {
       scope,
       page,
       limit,
-      where,
+      // Bọc bằng AND để không đè lên OR/AND của tìm kiếm và status.
+      query.exclude_role_id
+        ? { AND: [where, assignableWhere(query.exclude_role_id)] }
+        : where,
     );
     const totalPages = Math.ceil(total / limit);
     const result = {

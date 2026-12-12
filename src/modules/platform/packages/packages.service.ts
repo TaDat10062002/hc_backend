@@ -79,7 +79,7 @@ export class PackagesService {
 
   async list(query: ListPackagesQueryDto): Promise<PackageListResult> {
     const page = Number(query.page ?? 1);
-    const limit = Number(query.limit ?? 10);
+    const limit = Number(query.items_per_page ?? 10);
     if (
       !Number.isSafeInteger(page) ||
       !Number.isSafeInteger(limit) ||

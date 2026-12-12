@@ -36,7 +36,7 @@ export class TenantsService {
   ) {}
 
   async listActive(query: ListActiveTenantsQueryDto) {
-    const limit = Number(query.limit ?? 100);
+    const limit = Number(query.items_per_page ?? 100);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw tenantError(TenantErrorCode.INVALID_LIMIT, 'Invalid limit.', 400);
     const cursor =
@@ -111,7 +111,7 @@ export class TenantsService {
 
   async list(query: ListTenantsQueryDto): Promise<TenantListResult> {
     const page = Number(query.page ?? 1);
-    const limit = Number(query.limit ?? 10);
+    const limit = Number(query.items_per_page ?? 10);
     if (
       !Number.isSafeInteger(page) ||
       !Number.isSafeInteger(limit) ||
