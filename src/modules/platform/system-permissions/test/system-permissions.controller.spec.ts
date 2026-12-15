@@ -91,7 +91,7 @@ describe('GET /api/v1/system-permissions', () => {
       message: 'System permission catalog retrieved successfully',
     });
     expect(set).toHaveBeenCalledWith(
-      'system-permissions:catalog:v6',
+      'system-permissions:catalog:v9',
       JSON.stringify({ permissions: response.body.data }, null, 2),
       { EX: 86400 },
     );

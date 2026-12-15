@@ -16,8 +16,13 @@
     "prisma:migrate:resolve": "node --env-file=.env ./node_modules/prisma/build/index.js migrate resolve",
     "prisma:migrate:deploy": "node --env-file=.env ./node_modules/prisma/build/index.js migrate deploy",
     "prisma:migrate:status": "node --env-file=.env ./node_modules/prisma/build/index.js migrate status",
+<<<<<<< HEAD
     "prisma:migrate:reset": "node --env-file=.env ./node_modules/prisma/build/index.js migrate reset",
     "superadmin:create": "node --env-file=.env scripts/create-superadmin.mjs",
+=======
+    "redis:flush": "node --env-file=.env scripts/flush-redis.mjs",
+    "superadmin:create":"node --env-file=.env scripts/create-superadmin.mjs",
+>>>>>>> check-spec-n-code
     "users:seed": "node --env-file=.env scripts/seed-users.mjs",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

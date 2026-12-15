@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import { SystemPermissionsRepository } from './system-permissions.repository.js';
 
-const CATALOG_CACHE_KEY = 'system-permissions:catalog:v6';
+const CATALOG_CACHE_KEY = 'system-permissions:catalog:v9';
 const CATALOG_CACHE_TTL_SECONDS = 24 * 60 * 60;
 
 export interface CatalogItem {

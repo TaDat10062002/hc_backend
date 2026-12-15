@@ -32,6 +32,27 @@ export class CategoriesController {
     return stubResponse('category.read', ['category.read']);
   }
 
+  @Get('trash')
+  @RequirePermissions('category.trash.read')
+  @ApiOperation({ summary: 'Cần quyền: category.trash.read' })
+  listTrash() {
+    return stubResponse('category.trash', ['category.trash.read']);
+  }
+
+  @Delete('trash')
+  @RequirePermissions('category.purge')
+  @ApiOperation({ summary: 'Cần quyền: category.purge' })
+  emptyTrash() {
+    return stubResponse('category.purge', ['category.purge']);
+  }
+
+  @Patch('reorder')
+  @RequirePermissions('category.reorder')
+  @ApiOperation({ summary: 'Cần quyền: category.reorder' })
+  reorder() {
+    return stubResponse('category.reorder', ['category.reorder']);
+  }
+
   @Get(':id')
   @RequirePermissions('category.read')
   @ApiOperation({ summary: 'Cần quyền: category.read' })
@@ -59,5 +80,12 @@ export class CategoriesController {
   @ApiOperation({ summary: 'Cần quyền: category.restore' })
   restore(@Param('id', ParseUUIDPipe) _id: string) {
     return stubResponse('category.restore', ['category.restore']);
+  }
+
+  @Delete(':id/purge')
+  @RequirePermissions('category.purge')
+  @ApiOperation({ summary: 'Cần quyền: category.purge' })
+  purge(@Param('id', ParseUUIDPipe) _id: string) {
+    return stubResponse('category.purge', ['category.purge']);
   }
 }

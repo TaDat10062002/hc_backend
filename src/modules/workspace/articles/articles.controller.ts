@@ -38,6 +38,32 @@ export class ArticlesController {
     ]);
   }
 
+  @Get('trash')
+  @RequireAnyPermission('article.trash.read.own', 'article.trash.read.all')
+  @ApiOperation({
+    summary: 'Cần một trong: article.trash.read.own, article.trash.read.all',
+  })
+  listTrash() {
+    return stubResponse('article.trash', [
+      'article.trash.read.own',
+      'article.trash.read.all',
+    ]);
+  }
+
+  @Delete('trash')
+  @RequirePermissions('article.purge.all')
+  @ApiOperation({ summary: 'Cần quyền: article.purge.all' })
+  emptyTrash() {
+    return stubResponse('article.purge', ['article.purge.all']);
+  }
+
+  @Patch('reorder')
+  @RequirePermissions('article.reorder')
+  @ApiOperation({ summary: 'Cần quyền: article.reorder' })
+  reorder() {
+    return stubResponse('article.reorder', ['article.reorder']);
+  }
+
   @Get(':id')
   @RequireAnyPermission('article.read.own', 'article.read.all')
   @ApiOperation({
@@ -76,10 +102,15 @@ export class ArticlesController {
 
   @Post(':id/restore')
   @HttpCode(200)
-  @RequirePermissions('article.restore')
-  @ApiOperation({ summary: 'Cần quyền: article.restore' })
+  @RequireAnyPermission('article.restore.own', 'article.restore.all')
+  @ApiOperation({
+    summary: 'Cần một trong: article.restore.own, article.restore.all',
+  })
   restore(@Param('id', ParseUUIDPipe) _id: string) {
-    return stubResponse('article.restore', ['article.restore']);
+    return stubResponse('article.restore', [
+      'article.restore.own',
+      'article.restore.all',
+    ]);
   }
 
   @Post(':id/publish')
@@ -100,5 +131,73 @@ export class ArticlesController {
       'article.preview.own',
       'article.preview.all',
     ]);
+  }
+
+  @Delete(':id/purge')
+  @RequireAnyPermission('article.purge.own', 'article.purge.all')
+  @ApiOperation({
+    summary: 'Cần một trong: article.purge.own, article.purge.all',
+  })
+  purge(@Param('id', ParseUUIDPipe) _id: string) {
+    return stubResponse('article.purge', [
+      'article.purge.own',
+      'article.purge.all',
+    ]);
+  }
+
+  @Post(':id/move')
+  @HttpCode(200)
+  @RequireAnyPermission('article.move.own', 'article.move.all')
+  @ApiOperation({
+    summary: 'Cần một trong: article.move.own, article.move.all',
+  })
+  move(@Param('id', ParseUUIDPipe) _id: string) {
+    return stubResponse('article.move', [
+      'article.move.own',
+      'article.move.all',
+    ]);
+  }
+
+  @Get(':id/revisions')
+  @RequireAnyPermission(
+    'article.revision.read.own',
+    'article.revision.read.all',
+  )
+  @ApiOperation({
+    summary:
+      'Cần một trong: article.revision.read.own, article.revision.read.all',
+  })
+  listRevisions(@Param('id', ParseUUIDPipe) _id: string) {
+    return stubResponse('article.revision.read', [
+      'article.revision.read.own',
+      'article.revision.read.all',
+    ]);
+  }
+
+  @Post(':id/revisions/:revisionId/restore')
+  @HttpCode(200)
+  @RequireAnyPermission(
+    'article.revision.restore.own',
+    'article.revision.restore.all',
+  )
+  @ApiOperation({
+    summary:
+      'Cần một trong: article.revision.restore.own, article.revision.restore.all',
+  })
+  restoreRevision(
+    @Param('id', ParseUUIDPipe) _id: string,
+    @Param('revisionId', ParseUUIDPipe) _revisionId: string,
+  ) {
+    return stubResponse('article.revision.restore', [
+      'article.revision.restore.own',
+      'article.revision.restore.all',
+    ]);
+  }
+
+  @Patch(':id/owner')
+  @RequirePermissions('article.change_owner')
+  @ApiOperation({ summary: 'Cần quyền: article.change_owner' })
+  changeOwner(@Param('id', ParseUUIDPipe) _id: string) {
+    return stubResponse('article.change_owner', ['article.change_owner']);
   }
 }
