@@ -142,16 +142,16 @@ Quyền không thuộc gói hiện hành MUST NOT được cấp, kể cả vớ
 - **THEN** API trả 403
 
 ### Requirement: Endpoint workspace stub để kiểm thử phân quyền
-Hệ thống MUST cung cấp endpoint stub dưới `/api/v1/workspace/` cho các nhóm articles, categories, sections, media, reviews, chatbot và tenant-settings. Mỗi endpoint MUST khai báo mã quyền tenant tương ứng trong catalog.
+Hệ thống MUST cung cấp endpoint stub dưới `/api/v1/workspace/` cho các nhóm articles, sections, media, reviews, chatbot và tenant-settings. Mỗi endpoint MUST khai báo mã quyền tenant tương ứng trong catalog.
 
 Khi guard cho qua, endpoint MUST trả 200 với tên action và danh sách mã quyền yêu cầu. Endpoint MUST NOT đọc hoặc ghi dữ liệu nghiệp vụ.
 
 #### Scenario: Role có quyền gọi endpoint stub
-- **WHEN** user có `{ "category.create": true }` gọi `POST /api/v1/workspace/categories`
-- **THEN** API trả 200 với `data` chứa action `category.create`, mã quyền yêu cầu, và không tạo bản ghi nào trong database
+- **WHEN** user có `{ "section.create": true }` gọi `POST /api/v1/workspace/sections`
+- **THEN** API trả 200 với `data` chứa action `section.create`, mã quyền yêu cầu, và không tạo bản ghi nào trong database
 
 #### Scenario: Role thiếu quyền gọi endpoint stub
-- **WHEN** user không có `category.create` gọi `POST /api/v1/workspace/categories`
+- **WHEN** user không có `section.create` gọi `POST /api/v1/workspace/sections`
 - **THEN** API trả 403 `AUTHZ_PERMISSION_DENIED`
 
 #### Scenario: Endpoint stub yêu cầu một trong cặp own/all

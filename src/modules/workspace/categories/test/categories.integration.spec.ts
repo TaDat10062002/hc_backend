@@ -11,7 +11,10 @@ import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { HttpExceptionFilter } from '../../../../common/filters/indext.js';
 import { SuccessResponseInterceptor } from '../../../../common/response/success-response.interceptor.js';
-import { PrismaClient, type Prisma } from '../../../../generated/prisma/client.js';
+import {
+  PrismaClient,
+  type Prisma,
+} from '../../../../generated/prisma/client.js';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import {
   authorizationProviders,
@@ -246,7 +249,9 @@ suite('Categories against PostgreSQL', () => {
 
     // Trashed names and slugs are free again, which then blocks restoring.
     const replacement = await create(a.name, a.slug);
-    const blocked = await bulk('post', 'bulk-restore', [a.id, b.id]).expect(409);
+    const blocked = await bulk('post', 'bulk-restore', [a.id, b.id]).expect(
+      409,
+    );
     expect(blocked.body.code).toBe('CATEGORY_NAME_ALREADY_EXISTS');
     expect((await list('/trash')).pagination.total).toBe(2);
 

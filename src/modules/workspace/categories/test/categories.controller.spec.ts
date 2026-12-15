@@ -6,6 +6,7 @@ import {
 import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
+import { Prisma } from '../../../../generated/prisma/client.js';
 import { PrismaService } from '../../../../infrastructure/database/prisma/prisma.service.js';
 import {
   authorizationProviders,
@@ -44,22 +45,14 @@ const row = {
 describe('Categories HTTP', () => {
   let app: INestApplication;
   const repository = {
-    transaction: vi.fn((work: (tx: object) => unknown) => work({})),
-    lockTenant: vi.fn(),
     findById: vi.fn(),
     list: vi.fn(),
-    isNameTaken: vi.fn(),
-    isSlugTaken: vi.fn(),
-    nextPosition: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     softDelete: vi.fn(),
-    findDeleted: vi.fn(),
-    findRestoreConflicts: vi.fn(),
     restore: vi.fn(),
     purge: vi.fn(),
-    findPositions: vi.fn(),
-    setPositions: vi.fn(),
+    reorder: vi.fn(),
   };
   const resolveIdentity = vi.fn();
   const http = () => request(app.getHttpServer());
@@ -97,18 +90,11 @@ describe('Categories HTTP', () => {
     resolveIdentity.mockResolvedValue(testIdentity('EDITOR', 't', codes));
     repository.findById.mockResolvedValue(row);
     repository.list.mockResolvedValue([[row], 1]);
-    repository.isNameTaken.mockResolvedValue(false);
-    repository.isSlugTaken.mockResolvedValue(false);
-    repository.nextPosition.mockResolvedValue(4);
     repository.create.mockResolvedValue(row);
     repository.update.mockResolvedValue(row);
     repository.softDelete.mockResolvedValue({ count: 2 });
-    repository.findDeleted.mockResolvedValue([{ id }]);
-    repository.findRestoreConflicts.mockResolvedValue({
-      name: false,
-      slug: false,
-    });
-    repository.restore.mockResolvedValue(1);
+    repository.restore.mockResolvedValue({ count: 1 });
+    repository.reorder.mockResolvedValue({ count: 2 });
     repository.purge.mockResolvedValue({ count: 1 });
   });
 
@@ -122,15 +108,13 @@ describe('Categories HTTP', () => {
       })
       .expect(201);
     expect(repository.create).toHaveBeenCalledWith(
-      {},
+      't',
       expect.objectContaining({
-        tenant_id: 't',
         name: 'Thông tin tổng quan',
         name_search: 'thong tin tong quan',
         slug: 'thong-tin-tong-quan',
         icon: 'book-open',
         status: 'PRIVATE',
-        position: 4,
         created_by: 'user-1',
         updated_by: 'user-1',
       }),
@@ -151,18 +135,6 @@ describe('Categories HTTP', () => {
   });
 
   it.each([
-    ['isNameTaken', 'CATEGORY_NAME_ALREADY_EXISTS'],
-    ['isSlugTaken', 'CATEGORY_SLUG_ALREADY_EXISTS'],
-  ] as const)('reports %s as a conflict', async (check, code) => {
-    repository[check].mockResolvedValue(true);
-    const response = await http()
-      .post(base)
-      .send({ name: 'A', slug: 'a' })
-      .expect(409);
-    expect(response.body.code).toBe(code);
-  });
-
-  it.each([
     { status: 'DELETED' },
     { name: null },
     { slug: null },
@@ -172,17 +144,45 @@ describe('Categories HTTP', () => {
     expect(repository.update).not.toHaveBeenCalled();
   });
 
-  it('refuses to update a deleted category and hides it from detail', async () => {
+  it('hides a deleted or foreign category from detail', async () => {
     repository.findById.mockResolvedValue({ ...row, status: 'DELETED' });
-    await http().patch(`${base}/${id}`).send({ name: 'B' }).expect(409);
     await http().get(`${base}/${id}`).expect(404);
-  });
-
-  it('answers 404 for a category outside the tenant', async () => {
     repository.findById.mockResolvedValue(null);
-    await http().patch(`${base}/${id}`).send({ name: 'B' }).expect(404);
     await http().get(`${base}/${id}`).expect(404);
     expect(repository.findById).toHaveBeenLastCalledWith('t', id);
+  });
+
+  it('passes the tenant and actor to the repository', async () => {
+    await http().patch(`${base}/${id}`).send({ name: 'B' }).expect(200);
+    expect(repository.update).toHaveBeenCalledWith(
+      't',
+      id,
+      expect.objectContaining({ name: 'B', updated_by: 'user-1' }),
+    );
+    await http()
+      .patch(`${base}/reorder`)
+      .send({ orderedIds: [id, other] })
+      .expect(200);
+    expect(repository.reorder).toHaveBeenCalledWith(
+      't',
+      [id, other],
+      'user-1',
+      expect.any(Date),
+    );
+  });
+
+  it('turns a unique index violation into a conflict', async () => {
+    repository.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+    const response = await http()
+      .post(base)
+      .send({ name: 'A', slug: 'a' })
+      .expect(409);
+    expect(response.body.code).toBe('CATEGORY_NAME_OR_SLUG_ALREADY_EXISTS');
   });
 
   it('paginates, filters by status and folds the search text', async () => {
@@ -258,49 +258,5 @@ describe('Categories HTTP', () => {
       'user-1',
       expect.any(Date),
     );
-  });
-
-  it.each([
-    [{ name: true, slug: false }, 'CATEGORY_NAME_ALREADY_EXISTS'],
-    [{ name: false, slug: true }, 'CATEGORY_SLUG_ALREADY_EXISTS'],
-  ])('restores nothing on a duplicate %o', async (conflicts, code) => {
-    repository.findRestoreConflicts.mockResolvedValue(conflicts);
-    const response = await http()
-      .post(`${base}/bulk-restore`)
-      .send({ selectedIds: [id] })
-      .expect(409);
-    expect(response.body.code).toBe(code);
-    expect(repository.restore).not.toHaveBeenCalled();
-  });
-
-  it('gives the existing slots to categories in the requested order', async () => {
-    repository.findPositions.mockResolvedValue([
-      { id, position: 7 },
-      { id: other, position: 2 },
-    ]);
-    repository.setPositions.mockResolvedValue(2);
-    await http()
-      .patch(`${base}/reorder`)
-      .send({ orderedIds: [id, other] })
-      .expect(200);
-    expect(repository.setPositions).toHaveBeenCalledWith(
-      {},
-      't',
-      [
-        { id, position: 2 },
-        { id: other, position: 7 },
-      ],
-      'user-1',
-      expect.any(Date),
-    );
-  });
-
-  it('reorders nothing when an ID is unknown', async () => {
-    repository.findPositions.mockResolvedValue([{ id, position: 1 }]);
-    await http()
-      .patch(`${base}/reorder`)
-      .send({ orderedIds: [id, other] })
-      .expect(404);
-    expect(repository.setPositions).not.toHaveBeenCalled();
   });
 });

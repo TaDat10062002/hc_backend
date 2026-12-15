@@ -3,13 +3,10 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import {
   CategoriesRepository,
   type CategoryRow,
-  type Tx,
 } from './categories.repository.js';
 import type { CreateCategoryDto } from './dto/create-category.dto.js';
-import type {
-  ListCategoriesQueryDto,
-  ListTrashedCategoriesQueryDto,
-} from './dto/list-categories-query.dto.js';
+import type { ListCategoriesQueryDto } from './dto/list-categories-query.dto.js';
+import type { ListTrashedCategoriesQueryDto } from './dto/list-trashed-categories-query.dto.js';
 import type { UpdateCategoryDto } from './dto/update-category.dto.js';
 import { CategoryErrorCode, categoryError } from './errors/category-errors.js';
 import { toSearchText } from './utils/text.js';
@@ -19,21 +16,6 @@ export interface CategoryScope {
   tenantId: string;
   actorId: string;
 }
-
-const notFound = () =>
-  categoryError(CategoryErrorCode.NOT_FOUND, 'Category not found.', 404);
-const nameTaken = () =>
-  categoryError(
-    CategoryErrorCode.NAME_ALREADY_EXISTS,
-    'Category name already exists.',
-    409,
-  );
-const slugTaken = () =>
-  categoryError(
-    CategoryErrorCode.SLUG_ALREADY_EXISTS,
-    'Category slug already exists.',
-    409,
-  );
 
 @Injectable()
 export class CategoriesService {
@@ -56,83 +38,51 @@ export class CategoriesService {
     };
   }
 
-  // The tenant lock prevents races; the unique indexes are the last line of defence.
-  private async write<T>(tenantId: string, work: (tx: Tx) => Promise<T>) {
+  private isPrismaError(error: unknown, code: string) {
+    return (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === code
+    );
+  }
+
+  // The unique indexes reject two writes that raced past the duplicate checks.
+  private conflict() {
+    return categoryError(
+      CategoryErrorCode.NAME_OR_SLUG_ALREADY_EXISTS,
+      'Category name or slug already exists.',
+      409,
+    );
+  }
+
+  async create({ tenantId, actorId }: CategoryScope, dto: CreateCategoryDto) {
     try {
-      return await this.repository.transaction(async (tx) => {
-        await this.repository.lockTenant(tx, tenantId);
-        return work(tx);
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      )
-        throw categoryError(
-          CategoryErrorCode.NAME_OR_SLUG_ALREADY_EXISTS,
-          'Category name or slug already exists.',
-          409,
-        );
-      throw error;
-    }
-  }
-
-  private async checkUnique(
-    tx: Tx,
-    tenantId: string,
-    data: { name?: string; slug?: string },
-    excludeId?: string,
-  ) {
-    if (
-      data.name !== undefined &&
-      (await this.repository.isNameTaken(tx, tenantId, data.name, excludeId))
-    )
-      throw nameTaken();
-    if (
-      data.slug !== undefined &&
-      (await this.repository.isSlugTaken(tx, tenantId, data.slug, excludeId))
-    )
-      throw slugTaken();
-  }
-
-  create({ tenantId, actorId }: CategoryScope, dto: CreateCategoryDto) {
-    return this.write(tenantId, async (tx) => {
-      await this.checkUnique(tx, tenantId, dto);
       const now = new Date();
-      const row = await this.repository.create(tx, {
-        tenant_id: tenantId,
+      const row = await this.repository.create(tenantId, {
         name: dto.name,
         name_search: toSearchText(dto.name),
         slug: dto.slug,
         description: dto.description ?? null,
         icon: dto.icon ?? null,
         status: 'PRIVATE',
-        position: await this.repository.nextPosition(tx, tenantId),
         created_at: now,
         updated_at: now,
         created_by: actorId,
         updated_by: actorId,
       });
       return this.detail(row);
-    });
+    } catch (error) {
+      if (this.isPrismaError(error, 'P2002')) throw this.conflict();
+      throw error;
+    }
   }
 
-  update(
+  async update(
     { tenantId, actorId }: CategoryScope,
     id: string,
     dto: UpdateCategoryDto,
   ) {
-    return this.write(tenantId, async (tx) => {
-      const current = await this.repository.findById(tenantId, id, tx);
-      if (!current) throw notFound();
-      if (current.status === 'DELETED')
-        throw categoryError(
-          CategoryErrorCode.STATUS_NOT_ALLOWED,
-          'Category status does not allow this operation.',
-          409,
-        );
-      await this.checkUnique(tx, tenantId, dto, id);
-      const row = await this.repository.update(tx, id, {
+    try {
+      const row = await this.repository.update(tenantId, id, {
         name: dto.name,
         name_search:
           dto.name === undefined ? undefined : toSearchText(dto.name),
@@ -144,12 +94,20 @@ export class CategoriesService {
         updated_by: actorId,
       });
       return this.detail(row);
-    });
+    } catch (error) {
+      if (this.isPrismaError(error, 'P2002')) throw this.conflict();
+      throw error;
+    }
   }
 
   async findOne({ tenantId }: CategoryScope, id: string) {
     const row = await this.repository.findById(tenantId, id);
-    if (!row || row.status === 'DELETED') throw notFound();
+    if (!row || row.status === 'DELETED')
+      throw categoryError(
+        CategoryErrorCode.NOT_FOUND,
+        'Category not found.',
+        404,
+      );
     return this.detail(row);
   }
 
@@ -207,28 +165,13 @@ export class CategoriesService {
     return this.repository.softDelete(tenantId, ids, actorId, new Date());
   }
 
-  restoreMany({ tenantId, actorId }: CategoryScope, ids: string[]) {
-    return this.write(tenantId, async (tx) => {
-      const rows = await this.repository.findDeleted(tx, tenantId, ids);
-      if (!rows.length) return { count: 0 };
-      const restored = rows.map((row) => row.id);
-      const conflicts = await this.repository.findRestoreConflicts(
-        tx,
-        tenantId,
-        restored,
-      );
-      if (conflicts.name) throw nameTaken();
-      if (conflicts.slug) throw slugTaken();
-      const count = await this.repository.restore(
-        tx,
-        tenantId,
-        restored,
-        await this.repository.nextPosition(tx, tenantId),
-        actorId,
-        new Date(),
-      );
-      return { count };
-    });
+  async restoreMany({ tenantId, actorId }: CategoryScope, ids: string[]) {
+    try {
+      return await this.repository.restore(tenantId, ids, actorId, new Date());
+    } catch (error) {
+      if (this.isPrismaError(error, 'P2002')) throw this.conflict();
+      throw error;
+    }
   }
 
   purgeMany({ tenantId }: CategoryScope, ids: string[]) {
@@ -236,23 +179,6 @@ export class CategoriesService {
   }
 
   reorder({ tenantId, actorId }: CategoryScope, orderedIds: string[]) {
-    return this.write(tenantId, async (tx) => {
-      const rows = await this.repository.findPositions(
-        tx,
-        tenantId,
-        orderedIds,
-      );
-      if (rows.length !== orderedIds.length) throw notFound();
-      // Reuse the slots these categories already hold, in the requested order.
-      const slots = rows.map((row) => row.position).sort((a, b) => a - b);
-      const count = await this.repository.setPositions(
-        tx,
-        tenantId,
-        orderedIds.map((id, index) => ({ id, position: slots[index] })),
-        actorId,
-        new Date(),
-      );
-      return { count };
-    });
+    return this.repository.reorder(tenantId, orderedIds, actorId, new Date());
   }
 }
