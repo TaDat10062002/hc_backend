@@ -22,6 +22,7 @@ model tenants {
   tenant_registrations tenant_registrations?
   roles                roles[]
   users                users?
+  categories           categories[]
 
   @@index([created_at(sort: Desc), id(sort: Desc)], map: "tenants_active_created_at_id_idx", where: raw("(status = 'ACTIVE'::tenant_status)"))
 }
@@ -42,6 +43,9 @@ model users {
   avatar_url        String?
   roles             roles?      @relation(fields: [role_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  created_categories categories[] @relation("category_created_by")
+  updated_categories categories[] @relation("category_updated_by")
+  deleted_categories categories[] @relation("category_deleted_by")
 
   @@unique([id, tenant_id])
   @@index([tenant_id, status])
@@ -133,6 +137,39 @@ model package_permissions {
   system_permissions system_permissions @relation(fields: [permission_code], references: [code], onUpdate: NoAction)
 
   @@id([package_id, permission_code])
+}
+
+/// This table contains row level security and a unique index on (tenant_id, lower(name)), maintained in SQL migrations.
+model categories {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String          @db.Uuid
+  name        String          @db.VarChar(150)
+  name_search String          @db.VarChar(150)
+  slug        String          @db.VarChar(180)
+  description String?         @db.VarChar(1000)
+  icon        String?         @db.VarChar(64)
+  status      category_status @default(PRIVATE)
+  position    Int
+  created_at  DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime        @default(now()) @db.Timestamptz(6)
+  created_by  String          @db.Uuid
+  updated_by  String          @db.Uuid
+  deleted_by  String?         @db.Uuid
+  tenants     tenants         @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  creator     users           @relation("category_created_by", fields: [created_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  updater     users           @relation("category_updated_by", fields: [updated_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  deleter     users?          @relation("category_deleted_by", fields: [deleted_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, slug], map: "categories_tenant_slug_unique", where: raw("(status <> 'DELETED'::category_status)"))
+  @@index([tenant_id, updated_at(sort: Desc), position, id], map: "categories_tenant_updated_at_idx")
+  @@index([tenant_id, position])
+}
+
+enum category_status {
+  PUBLIC
+  PRIVATE
+  DELETED
 }
 
 enum package_status {

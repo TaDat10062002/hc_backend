@@ -7,6 +7,7 @@ import {
   authorizationProviders,
   testIdentity,
 } from '../../auth/test/authorization-test.providers.js';
+import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
 import { WorkspaceModule } from '../workspace.module.js';
 
 type Method = 'get' | 'post' | 'patch' | 'delete';
@@ -56,27 +57,6 @@ const endpoints: [Method, string, string, string[]][] = [
     'article.preview',
     ['article.preview.own', 'article.preview.all'],
   ],
-  ['post', '/workspace/categories', 'category.create', ['category.create']],
-  ['get', '/workspace/categories', 'category.read', ['category.read']],
-  ['get', '/workspace/categories/:id', 'category.read', ['category.read']],
-  [
-    'patch',
-    '/workspace/categories/:id',
-    'category.update',
-    ['category.update'],
-  ],
-  [
-    'delete',
-    '/workspace/categories/:id',
-    'category.delete',
-    ['category.delete'],
-  ],
-  [
-    'post',
-    '/workspace/categories/:id/restore',
-    'category.restore',
-    ['category.restore'],
-  ],
   ['post', '/workspace/sections', 'section.create', ['section.create']],
   ['get', '/workspace/sections', 'section.read', ['section.read']],
   ['get', '/workspace/sections/:id', 'section.read', ['section.read']],
@@ -87,30 +67,6 @@ const endpoints: [Method, string, string, string[]][] = [
     '/workspace/sections/:id/restore',
     'section.restore',
     ['section.restore'],
-  ],
-  [
-    'get',
-    '/workspace/categories/trash',
-    'category.trash',
-    ['category.trash.read'],
-  ],
-  [
-    'delete',
-    '/workspace/categories/trash',
-    'category.purge',
-    ['category.purge'],
-  ],
-  [
-    'patch',
-    '/workspace/categories/reorder',
-    'category.reorder',
-    ['category.reorder'],
-  ],
-  [
-    'delete',
-    '/workspace/categories/:id/purge',
-    'category.purge',
-    ['category.purge'],
   ],
   ['get', '/workspace/sections/trash', 'section.trash', ['section.trash.read']],
   ['delete', '/workspace/sections/trash', 'section.purge', ['section.purge']],
@@ -251,7 +207,24 @@ const endpoints: [Method, string, string, string[]][] = [
     ['tenant_settings.update'],
   ],
 ];
-const allCodes = [...new Set(endpoints.flatMap((endpoint) => endpoint[3]))];
+// Categories are real endpoints; only their protection is checked here.
+const categoryEndpoints: [Method, string, string][] = [
+  ['post', '/workspace/categories', 'category.create'],
+  ['get', '/workspace/categories', 'category.read'],
+  ['get', '/workspace/categories/trash', 'category.trash.read'],
+  ['get', '/workspace/categories/:id', 'category.read'],
+  ['patch', '/workspace/categories/reorder', 'category.reorder'],
+  ['patch', '/workspace/categories/:id', 'category.update'],
+  ['delete', '/workspace/categories/bulk', 'category.delete'],
+  ['post', '/workspace/categories/bulk-restore', 'category.restore'],
+  ['delete', '/workspace/categories/bulk-purge', 'category.purge'],
+];
+const allCodes = [
+  ...new Set([
+    ...endpoints.flatMap((endpoint) => endpoint[3]),
+    ...categoryEndpoints.map((endpoint) => endpoint[2]),
+  ]),
+];
 
 describe('Workspace stub endpoints', () => {
   let app: INestApplication;
@@ -267,7 +240,10 @@ describe('Workspace stub endpoints', () => {
     const module = await Test.createTestingModule({
       imports: [WorkspaceModule],
       providers: authorizationProviders(resolveIdentity),
-    }).compile();
+    })
+      .overrideProvider(PrismaService)
+      .useValue({})
+      .compile();
     app = module.createNestApplication();
     app.use((req: Request, _res: Response, next: NextFunction) => {
       if (req.get('x-session'))
@@ -307,7 +283,24 @@ describe('Workspace stub endpoints', () => {
     },
   );
 
-  it('documents every stub with its tag and guard responses', () => {
+  it.each(categoryEndpoints)(
+    '%s %s requires %s',
+    async (method, path, code) => {
+      await call(method, path).expect(401);
+
+      const others = allCodes.filter((other) => other !== code);
+      for (const identity of [
+        testIdentity('ADMIN', 't', others),
+        testIdentity('SUPERADMIN', null, allCodes),
+      ]) {
+        resolveIdentity.mockResolvedValue(identity);
+        const response = await signedIn(method, path).expect(403);
+        expect(response.body.code).toBe('AUTHZ_PERMISSION_DENIED');
+      }
+    },
+  );
+
+  it('documents every route with its tag and guard responses', () => {
     const { paths } = SwaggerModule.createDocument(
       app,
       new DocumentBuilder().build(),
@@ -315,7 +308,9 @@ describe('Workspace stub endpoints', () => {
     const operations = Object.values(paths).flatMap((item) =>
       Object.values(item),
     );
-    expect(operations).toHaveLength(endpoints.length);
+    expect(operations).toHaveLength(
+      endpoints.length + categoryEndpoints.length,
+    );
     const labels: Record<string, string> = {
       articles: 'Articles',
       categories: 'Categories',
@@ -325,11 +320,15 @@ describe('Workspace stub endpoints', () => {
       chatbot: 'Chatbot',
       'tenant-settings': 'Tenant settings',
     };
-    for (const [path, item] of Object.entries(paths))
+    for (const [path, item] of Object.entries(paths)) {
+      const group = path.split('/')[2];
+      const prefix =
+        group === 'categories' ? 'Workspace' : 'Workspace (stub)';
       for (const operation of Object.values(item))
         expect(operation).toMatchObject({
-          tags: [`Workspace (stub) - ${labels[path.split('/')[2]]}`],
+          tags: [`${prefix} - ${labels[group]}`],
         });
+    }
     for (const operation of operations) {
       expect(
         Object.keys((operation as { responses: object }).responses),
