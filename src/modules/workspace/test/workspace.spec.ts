@@ -88,6 +88,93 @@ const endpoints: [Method, string, string, string[]][] = [
     'section.restore',
     ['section.restore'],
   ],
+  [
+    'get',
+    '/workspace/categories/trash',
+    'category.trash',
+    ['category.trash.read'],
+  ],
+  [
+    'delete',
+    '/workspace/categories/trash',
+    'category.purge',
+    ['category.purge'],
+  ],
+  [
+    'patch',
+    '/workspace/categories/reorder',
+    'category.reorder',
+    ['category.reorder'],
+  ],
+  [
+    'delete',
+    '/workspace/categories/:id/purge',
+    'category.purge',
+    ['category.purge'],
+  ],
+  ['get', '/workspace/sections/trash', 'section.trash', ['section.trash.read']],
+  ['delete', '/workspace/sections/trash', 'section.purge', ['section.purge']],
+  [
+    'patch',
+    '/workspace/sections/reorder',
+    'section.reorder',
+    ['section.reorder'],
+  ],
+  [
+    'delete',
+    '/workspace/sections/:id/purge',
+    'section.purge',
+    ['section.purge'],
+  ],
+  ['post', '/workspace/sections/:id/move', 'section.move', ['section.move']],
+  [
+    'get',
+    '/workspace/articles/trash',
+    'article.trash',
+    ['article.trash.read.own', 'article.trash.read.all'],
+  ],
+  [
+    'delete',
+    '/workspace/articles/trash',
+    'article.purge',
+    ['article.purge.all'],
+  ],
+  [
+    'patch',
+    '/workspace/articles/reorder',
+    'article.reorder',
+    ['article.reorder'],
+  ],
+  [
+    'delete',
+    '/workspace/articles/:id/purge',
+    'article.purge',
+    ['article.purge.own', 'article.purge.all'],
+  ],
+  [
+    'post',
+    '/workspace/articles/:id/move',
+    'article.move',
+    ['article.move.own', 'article.move.all'],
+  ],
+  [
+    'get',
+    '/workspace/articles/:id/revisions',
+    'article.revision.read',
+    ['article.revision.read.own', 'article.revision.read.all'],
+  ],
+  [
+    'post',
+    '/workspace/articles/:id/revisions/:revisionId/restore',
+    'article.revision.restore',
+    ['article.revision.restore.own', 'article.revision.restore.all'],
+  ],
+  [
+    'patch',
+    '/workspace/articles/:id/owner',
+    'article.change_owner',
+    ['article.change_owner'],
+  ],
   ['post', '/workspace/media', 'media.upload', ['media.upload']],
   ['get', '/workspace/media', 'media.read', ['media.read']],
   ['patch', '/workspace/media/:id', 'media.update', ['media.update']],
@@ -170,7 +257,9 @@ describe('Workspace stub endpoints', () => {
   let app: INestApplication;
   const resolveIdentity = vi.fn();
   const call = (method: Method, path: string) =>
-    request(app.getHttpServer())[method](path.replace(':id', id));
+    request(app.getHttpServer())[method](
+      path.replace(':id', id).replace(':revisionId', id),
+    );
   const signedIn = (method: Method, path: string) =>
     call(method, path).set('x-session', '1');
 

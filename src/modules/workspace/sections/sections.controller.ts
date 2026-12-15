@@ -32,6 +32,27 @@ export class SectionsController {
     return stubResponse('section.read', ['section.read']);
   }
 
+  @Get('trash')
+  @RequirePermissions('section.trash.read')
+  @ApiOperation({ summary: 'Cần quyền: section.trash.read' })
+  listTrash() {
+    return stubResponse('section.trash', ['section.trash.read']);
+  }
+
+  @Delete('trash')
+  @RequirePermissions('section.purge')
+  @ApiOperation({ summary: 'Cần quyền: section.purge' })
+  emptyTrash() {
+    return stubResponse('section.purge', ['section.purge']);
+  }
+
+  @Patch('reorder')
+  @RequirePermissions('section.reorder')
+  @ApiOperation({ summary: 'Cần quyền: section.reorder' })
+  reorder() {
+    return stubResponse('section.reorder', ['section.reorder']);
+  }
+
   @Get(':id')
   @RequirePermissions('section.read')
   @ApiOperation({ summary: 'Cần quyền: section.read' })
@@ -59,5 +80,20 @@ export class SectionsController {
   @ApiOperation({ summary: 'Cần quyền: section.restore' })
   restore(@Param('id', ParseUUIDPipe) _id: string) {
     return stubResponse('section.restore', ['section.restore']);
+  }
+
+  @Delete(':id/purge')
+  @RequirePermissions('section.purge')
+  @ApiOperation({ summary: 'Cần quyền: section.purge' })
+  purge(@Param('id', ParseUUIDPipe) _id: string) {
+    return stubResponse('section.purge', ['section.purge']);
+  }
+
+  @Post(':id/move')
+  @HttpCode(200)
+  @RequirePermissions('section.move')
+  @ApiOperation({ summary: 'Cần quyền: section.move' })
+  move(@Param('id', ParseUUIDPipe) _id: string) {
+    return stubResponse('section.move', ['section.move']);
   }
 }
