@@ -271,7 +271,9 @@ export class UsersRepository {
       });
       if (selected.length !== ids.length)
         throw userError(UserErrorCode.NOT_FOUND, 'User not found.', 404);
-      if (selected.some((u) => u.status !== 'ACTIVE' && u.status !== 'RETAINED'))
+      if (
+        selected.some((u) => u.status !== 'ACTIVE' && u.status !== 'RETAINED')
+      )
         throw userError(
           UserErrorCode.STATUS_NOT_ALLOWED,
           'User status does not allow this operation.',
