@@ -57,32 +57,6 @@ const endpoints: [Method, string, string, string[]][] = [
     'article.preview',
     ['article.preview.own', 'article.preview.all'],
   ],
-  ['post', '/workspace/sections', 'section.create', ['section.create']],
-  ['get', '/workspace/sections', 'section.read', ['section.read']],
-  ['get', '/workspace/sections/:id', 'section.read', ['section.read']],
-  ['patch', '/workspace/sections/:id', 'section.update', ['section.update']],
-  ['delete', '/workspace/sections/:id', 'section.delete', ['section.delete']],
-  [
-    'post',
-    '/workspace/sections/:id/restore',
-    'section.restore',
-    ['section.restore'],
-  ],
-  ['get', '/workspace/sections/trash', 'section.trash', ['section.trash.read']],
-  ['delete', '/workspace/sections/trash', 'section.purge', ['section.purge']],
-  [
-    'patch',
-    '/workspace/sections/reorder',
-    'section.reorder',
-    ['section.reorder'],
-  ],
-  [
-    'delete',
-    '/workspace/sections/:id/purge',
-    'section.purge',
-    ['section.purge'],
-  ],
-  ['post', '/workspace/sections/:id/move', 'section.move', ['section.move']],
   [
     'get',
     '/workspace/articles/trash',
@@ -94,12 +68,6 @@ const endpoints: [Method, string, string, string[]][] = [
     '/workspace/articles/trash',
     'article.purge',
     ['article.purge.all'],
-  ],
-  [
-    'patch',
-    '/workspace/articles/reorder',
-    'article.reorder',
-    ['article.reorder'],
   ],
   [
     'delete',
@@ -207,7 +175,7 @@ const endpoints: [Method, string, string, string[]][] = [
     ['tenant_settings.update'],
   ],
 ];
-// Categories are real endpoints; only their protection is checked here.
+// Categories and sections are real endpoints; only their protection is checked here.
 const categoryEndpoints: [Method, string, string][] = [
   ['post', '/workspace/categories', 'category.create'],
   ['get', '/workspace/categories', 'category.read'],
@@ -219,10 +187,23 @@ const categoryEndpoints: [Method, string, string][] = [
   ['post', '/workspace/categories/bulk-restore', 'category.restore'],
   ['delete', '/workspace/categories/bulk-purge', 'category.purge'],
 ];
+const sectionEndpoints: [Method, string, string][] = [
+  ['post', '/workspace/sections', 'section.create'],
+  ['get', '/workspace/sections', 'section.read'],
+  ['get', '/workspace/sections/trash', 'section.trash.read'],
+  ['get', '/workspace/sections/:id', 'section.read'],
+  ['patch', '/workspace/sections/:id', 'section.update'],
+  ['post', '/workspace/sections/:id/move', 'section.move'],
+  ['delete', '/workspace/sections/bulk', 'section.delete'],
+  ['post', '/workspace/sections/bulk-restore', 'section.restore'],
+  ['delete', '/workspace/sections/bulk-purge', 'section.purge'],
+  ['delete', '/workspace/sections/:id/purge', 'section.purge'],
+];
+const realEndpoints = [...categoryEndpoints, ...sectionEndpoints];
 const allCodes = [
   ...new Set([
     ...endpoints.flatMap((endpoint) => endpoint[3]),
-    ...categoryEndpoints.map((endpoint) => endpoint[2]),
+    ...realEndpoints.map((endpoint) => endpoint[2]),
   ]),
 ];
 
@@ -283,7 +264,7 @@ describe('Workspace stub endpoints', () => {
     },
   );
 
-  it.each(categoryEndpoints)(
+  it.each(realEndpoints)(
     '%s %s requires %s',
     async (method, path, code) => {
       await call(method, path).expect(401);
@@ -309,7 +290,7 @@ describe('Workspace stub endpoints', () => {
       Object.values(item),
     );
     expect(operations).toHaveLength(
-      endpoints.length + categoryEndpoints.length,
+      endpoints.length + realEndpoints.length,
     );
     const labels: Record<string, string> = {
       articles: 'Articles',
@@ -323,7 +304,9 @@ describe('Workspace stub endpoints', () => {
     for (const [path, item] of Object.entries(paths)) {
       const group = path.split('/')[2];
       const prefix =
-        group === 'categories' ? 'Workspace' : 'Workspace (stub)';
+        group === 'categories' || group === 'sections'
+          ? 'Workspace'
+          : 'Workspace (stub)';
       for (const operation of Object.values(item))
         expect(operation).toMatchObject({
           tags: [`${prefix} - ${labels[group]}`],

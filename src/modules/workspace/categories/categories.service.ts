@@ -9,7 +9,7 @@ import type { ListCategoriesQueryDto } from './dto/list-categories-query.dto.js'
 import type { ListTrashedCategoriesQueryDto } from './dto/list-trashed-categories-query.dto.js';
 import type { UpdateCategoryDto } from './dto/update-category.dto.js';
 import { CategoryErrorCode, categoryError } from './errors/category-errors.js';
-import { toSearchText } from './utils/text.js';
+import { toSearchText } from '../../../common/utils/text.js';
 
 // The tenant every operation is limited to, and the user it is recorded as.
 export interface CategoryScope {

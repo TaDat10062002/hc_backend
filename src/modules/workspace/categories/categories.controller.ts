@@ -221,7 +221,8 @@ export class CategoriesController {
   @RequirePermissions('category.delete')
   @ApiOperation({
     summary: 'Move categories to the trash (category.delete)',
-    description: 'IDs that are missing or already deleted are skipped.',
+    description:
+      'IDs that are missing or already deleted are skipped. The sections of these categories are moved to the trash too.',
   })
   @ApiOkResponse({
     description: 'Number of categories deleted.',
@@ -263,7 +264,8 @@ export class CategoriesController {
   @RequirePermissions('category.purge')
   @ApiOperation({
     summary: 'Permanently delete categories in the trash (category.purge)',
-    description: 'IDs that are not in the trash are skipped.',
+    description:
+      'IDs that are not in the trash are skipped. WARNING: every section of these categories is permanently deleted with them and cannot be recovered.',
   })
   @ApiOkResponse({
     description: 'Number of categories removed.',

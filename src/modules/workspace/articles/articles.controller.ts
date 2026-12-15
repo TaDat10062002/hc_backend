@@ -57,13 +57,6 @@ export class ArticlesController {
     return stubResponse('article.purge', ['article.purge.all']);
   }
 
-  @Patch('reorder')
-  @RequirePermissions('article.reorder')
-  @ApiOperation({ summary: 'Cần quyền: article.reorder' })
-  reorder() {
-    return stubResponse('article.reorder', ['article.reorder']);
-  }
-
   @Get(':id')
   @RequireAnyPermission('article.read.own', 'article.read.all')
   @ApiOperation({

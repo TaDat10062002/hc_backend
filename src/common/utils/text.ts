@@ -17,7 +17,7 @@ export const cleanSlug = (value: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
-// Dùng chung cho DTO tạo và sửa category.
+// Dùng chung cho DTO tạo và sửa category và section.
 export const toName = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? cleanName(value) : value;
 

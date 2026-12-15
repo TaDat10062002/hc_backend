@@ -1,6 +1,6 @@
-import { cleanName, cleanSlug, toSearchText } from '../utils/text.js';
+import { cleanName, cleanSlug, toSearchText } from './text.js';
 
-describe('category text helpers', () => {
+describe('text helpers', () => {
   it('cleans Vietnamese slugs', () => {
     expect(cleanSlug('  Thông tin  tổng quan!! ')).toBe('thong-tin-tong-quan');
     expect(cleanSlug('Đăng ký / Đổi mật khẩu')).toBe('dang-ky-doi-mat-khau');

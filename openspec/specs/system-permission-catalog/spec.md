@@ -42,7 +42,6 @@ Hệ thống MUST seed cố định đúng một bản ghi cho mỗi mã quyền
 | Section | `section.delete` | Xóa mềm section |
 | Section | `section.restore` | Khôi phục section |
 | Section | `section.move` | Chuyển section sang category khác |
-| Section | `section.reorder` | Sắp xếp section |
 | Section | `section.purge` | Xóa vĩnh viễn section |
 | Bài viết | `article.create` | Tạo bài viết |
 | Bài viết | `article.read.own` | Xem bài viết của mình |
@@ -58,7 +57,6 @@ Hệ thống MUST seed cố định đúng một bản ghi cho mỗi mã quyền
 | Bài viết | `article.publish` | Xuất bản hoặc gỡ xuất bản bài viết |
 | Bài viết | `article.move.own` | Chuyển bài viết của mình sang section khác |
 | Bài viết | `article.move.all` | Chuyển mọi bài viết sang section khác |
-| Bài viết | `article.reorder` | Sắp xếp bài viết |
 | Bài viết | `article.revision.read.own` | Xem lịch sử bài viết của mình |
 | Bài viết | `article.revision.read.all` | Xem lịch sử mọi bài viết |
 | Bài viết | `article.revision.restore.own` | Khôi phục phiên bản bài viết của mình |

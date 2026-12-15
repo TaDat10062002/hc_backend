@@ -9,7 +9,7 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-import { ICON_PATTERN, toName, toSlug } from '../utils/text.js';
+import { ICON_PATTERN, toName, toSlug } from '../../../../common/utils/text.js';
 
 // Skips absent fields only, so an explicit null is still rejected.
 const present = (_object: object, value: unknown) => value !== undefined;

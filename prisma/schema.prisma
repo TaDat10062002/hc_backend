@@ -23,6 +23,7 @@ model tenants {
   roles                roles[]
   users                users?
   categories           categories[]
+  sections             sections[]
 
   @@index([created_at(sort: Desc), id(sort: Desc)], map: "tenants_active_created_at_id_idx", where: raw("(status = 'ACTIVE'::tenant_status)"))
 }
@@ -30,22 +31,25 @@ model tenants {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model users {
-  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  email             String      @unique(map: "users_email_unique")
-  password_hash     String
-  name              String
-  status            user_status @default(ACTIVE)
-  email_verified_at DateTime?   @db.Timestamptz(6)
-  created_at        DateTime    @default(now()) @db.Timestamptz(6)
-  updated_at        DateTime    @default(now()) @db.Timestamptz(6)
-  tenant_id         String?     @unique(map: "users_one_active_admin_per_tenant", where: raw("((tenant_id IS NOT NULL) AND (status = 'ACTIVE'::user_status) AND (role_id = 'c920de39-5648-44f0-93c6-1dc72f818d43'::uuid))")) @db.Uuid
-  role_id           String?     @db.Uuid
-  avatar_url        String?
-  roles             roles?      @relation(fields: [role_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  tenants           tenants?    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                 String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email              String       @unique(map: "users_email_unique")
+  password_hash      String
+  name               String
+  status             user_status  @default(ACTIVE)
+  email_verified_at  DateTime?    @db.Timestamptz(6)
+  created_at         DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime     @default(now()) @db.Timestamptz(6)
+  tenant_id          String?      @unique(map: "users_one_active_admin_per_tenant", where: raw("((tenant_id IS NOT NULL) AND (status = 'ACTIVE'::user_status) AND (role_id = 'c920de39-5648-44f0-93c6-1dc72f818d43'::uuid))")) @db.Uuid
+  role_id            String?      @db.Uuid
+  avatar_url         String?
+  roles              roles?       @relation(fields: [role_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tenants            tenants?     @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   created_categories categories[] @relation("category_created_by")
   updated_categories categories[] @relation("category_updated_by")
   deleted_categories categories[] @relation("category_deleted_by")
+  created_sections   sections[]   @relation("section_created_by")
+  updated_sections   sections[]   @relation("section_updated_by")
+  deleted_sections   sections[]   @relation("section_deleted_by")
 
   @@unique([id, tenant_id])
   @@index([tenant_id, status])
@@ -102,17 +106,17 @@ model packages {
 }
 
 model tenant_registrations {
-  id         String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id  String                     @unique @db.Uuid
-  package_id String                     @db.Uuid
-  status     tenant_registration_status @default(PENDING)
-  created_at DateTime                   @default(now()) @db.Timestamptz(6)
-  updated_at DateTime                   @default(now()) @db.Timestamptz(6)
-  started_at DateTime?                  @db.Timestamptz(6)
-  ended_at   DateTime?                  @db.Timestamptz(6)
-  downgrade_failed_at DateTime?         @db.Timestamptz(6)
-  packages   packages                   @relation(fields: [package_id], references: [id], onUpdate: NoAction)
-  tenants    tenants                    @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  id                  String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String                     @unique @db.Uuid
+  package_id          String                     @db.Uuid
+  status              tenant_registration_status @default(PENDING)
+  created_at          DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime                   @default(now()) @db.Timestamptz(6)
+  started_at          DateTime?                  @db.Timestamptz(6)
+  ended_at            DateTime?                  @db.Timestamptz(6)
+  downgrade_failed_at DateTime?                  @db.Timestamptz(6)
+  packages            packages                   @relation(fields: [package_id], references: [id], onUpdate: NoAction)
+  tenants             tenants                    @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
 
   @@index([package_id, ended_at], map: "tenant_registrations_expiry_idx", where: raw("((status = 'ACTIVE'::tenant_registration_status) AND (downgrade_failed_at IS NULL))"))
 }
@@ -159,11 +163,44 @@ model categories {
   creator     users           @relation("category_created_by", fields: [created_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
   updater     users           @relation("category_updated_by", fields: [updated_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
   deleter     users?          @relation("category_deleted_by", fields: [deleted_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sections    sections[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, slug], map: "categories_tenant_slug_unique", where: raw("(status <> 'DELETED'::category_status)"))
   @@index([tenant_id, updated_at(sort: Desc), position, id], map: "categories_tenant_updated_at_idx")
   @@index([tenant_id, position])
+}
+
+/// Name and slug are unique per category among non-deleted rows, via partial unique indexes in SQL migrations. Has row level security.
+model sections {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String         @db.Uuid
+  category_id String         @db.Uuid
+  name        String         @db.VarChar(150)
+  name_search String         @db.VarChar(150)
+  slug        String         @db.VarChar(180)
+  description String?        @db.VarChar(1000)
+  status      section_status @default(PRIVATE)
+  created_at  DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime       @default(now()) @db.Timestamptz(6)
+  created_by  String         @db.Uuid
+  updated_by  String         @db.Uuid
+  deleted_by  String?        @db.Uuid
+  tenants     tenants        @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  category    categories     @relation(fields: [tenant_id, category_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction)
+  creator     users          @relation("section_created_by", fields: [created_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  updater     users          @relation("section_updated_by", fields: [updated_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  deleter     users?         @relation("section_deleted_by", fields: [deleted_by], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, updated_at(sort: Desc), id], map: "sections_tenant_updated_at_idx")
+  @@index([tenant_id, category_id], map: "sections_tenant_category_idx")
+}
+
+enum section_status {
+  PUBLIC
+  PRIVATE
+  DELETED
 }
 
 enum category_status {

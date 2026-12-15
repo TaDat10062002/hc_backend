@@ -284,4 +284,63 @@ suite('Categories against PostgreSQL', () => {
     expect((await list('/trash')).items).toEqual([]);
     expect((await list()).pagination.total).toBe(3);
   }, 120_000);
+  it('moves the sections of a category along with it', async () => {
+    as(alice);
+    const target = await create('Có section', 'co-section');
+    const bystander = await create('Không liên quan', 'khong-lien-quan');
+    const section = (categoryId: string, name: string, status: string) =>
+      tx.sections.create({
+        data: {
+          tenant_id: tenantId,
+          category_id: categoryId,
+          name,
+          name_search: name.toLowerCase(),
+          slug: name.toLowerCase(),
+          status: status as 'PUBLIC' | 'PRIVATE' | 'DELETED',
+          created_by: alice,
+          updated_by: alice,
+          deleted_by: status === 'DELETED' ? alice : null,
+          updated_at: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      });
+    const live = await section(target.id, 'live', 'PUBLIC');
+    const hidden = await section(target.id, 'hidden', 'PRIVATE');
+    const old = await section(target.id, 'old', 'DELETED');
+    const other = await section(bystander.id, 'other', 'PUBLIC');
+    const state = (id: string) =>
+      tx.sections.findUniqueOrThrow({ where: { id } });
+
+    // Soft delete cascades to live sections only.
+    as(bob);
+    await tick();
+    const removed = await bulk('delete', 'bulk', [target.id]).expect(200);
+    expect(removed.body.data).toEqual({ count: 1 });
+    for (const id of [live.id, hidden.id])
+      expect(await state(id)).toMatchObject({
+        status: 'DELETED',
+        deleted_by: bob,
+        updated_by: bob,
+      });
+    expect(await state(old.id)).toMatchObject({
+      status: 'DELETED',
+      deleted_by: alice,
+      updated_by: alice,
+      updated_at: old.updated_at,
+    });
+    expect(await state(other.id)).toMatchObject({ status: 'PUBLIC' });
+
+    // Restoring the category leaves its sections in the trash.
+    await bulk('post', 'bulk-restore', [target.id]).expect(200);
+    for (const id of [live.id, hidden.id, old.id])
+      expect((await state(id)).status).toBe('DELETED');
+
+    // Purge removes the category together with all its sections.
+    await bulk('delete', 'bulk', [target.id]).expect(200);
+    const purged = await bulk('delete', 'bulk-purge', [target.id]).expect(200);
+    expect(purged.body.data).toEqual({ count: 1 });
+    expect(await tx.sections.count({ where: { category_id: target.id } })).toBe(
+      0,
+    );
+    expect(await state(other.id)).toMatchObject({ status: 'PUBLIC' });
+  }, 120_000);
 });

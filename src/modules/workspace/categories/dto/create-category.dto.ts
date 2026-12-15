@@ -7,7 +7,7 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
-import { ICON_PATTERN, toName, toSlug } from '../utils/text.js';
+import { ICON_PATTERN, toName, toSlug } from '../../../../common/utils/text.js';
 
 export class CreateCategoryDto {
   @ApiProperty({ example: 'Thông tin tổng quan', maxLength: 150 })
