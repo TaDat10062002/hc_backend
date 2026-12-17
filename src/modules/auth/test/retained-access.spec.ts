@@ -47,7 +47,7 @@ describe('RETAINED accounts and tenant status', () => {
       id: 'user-1',
       email: 'user@example.com',
       status: 'RETAINED',
-      password_hash: await hash('correct-password'),
+      password_hash: await hash('Correct-Pass-1!x'),
     };
   });
   beforeEach(() => {
@@ -74,7 +74,7 @@ describe('RETAINED accounts and tenant status', () => {
       });
       const context = { session: session() };
       await expect(
-        auth.login(user.email, 'correct-password', context),
+        auth.login(user.email, 'Correct-Pass-1!x', context),
       ).rejects.toMatchObject({
         response: { code },
       });
@@ -103,7 +103,7 @@ describe('RETAINED accounts and tenant status', () => {
       });
       const context = { session: session() };
       await expect(
-        auth.login(user.email, 'correct-password', context),
+        auth.login(user.email, 'Correct-Pass-1!x', context),
       ).rejects.toMatchObject({ response: { code } });
       expect(context.session.regenerate).not.toHaveBeenCalled();
     },
@@ -128,7 +128,7 @@ describe('RETAINED accounts and tenant status', () => {
       role: null,
     });
     await expect(
-      auth.login(user.email, 'correct-password', { session: session() }),
+      auth.login(user.email, 'Correct-Pass-1!x', { session: session() }),
     ).rejects.toMatchObject({
       response: { code: 'AUTH_TENANT_LIMIT_EXCEEDED' },
     });
@@ -143,7 +143,7 @@ describe('RETAINED accounts and tenant status', () => {
   it('lets a RETAINED user change the password and the profile', async () => {
     await auth.updatePassword(
       { session: session() },
-      'correct-password',
+      'Correct-Pass-1!x',
       'a-new-password',
     );
     await auth.updateProfile({ session: session() }, { name: 'New' });

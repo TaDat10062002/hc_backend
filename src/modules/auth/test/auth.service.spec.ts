@@ -28,7 +28,7 @@ describe('AuthService', () => {
   let passwordHash: string;
 
   beforeAll(async () => {
-    passwordHash = await hash('correct-password');
+    passwordHash = await hash('Correct-Pass-1!x');
   });
 
   beforeEach(() => {
@@ -220,13 +220,13 @@ describe('AuthService', () => {
     const session = { userId: 'user-1', destroy } as unknown as Session &
       Partial<SessionData>;
     await expect(
-      auth.updatePassword({ session }, 'wrong', 'new-password-long'),
+      auth.updatePassword({ session }, 'wrong', 'New-Password-Long-1!'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(updatePassword).not.toHaveBeenCalled();
     await auth.updatePassword(
       { session },
-      'correct-password',
-      'new-password-long',
+      'Correct-Pass-1!x',
+      'New-Password-Long-1!',
     );
     expect(updatePassword).toHaveBeenCalledWith(
       'user-1',
@@ -240,7 +240,7 @@ describe('AuthService', () => {
       password_hash: passwordHash,
     });
     await expect(
-      auth.updatePassword({ session }, 'correct-password', 'new-password-long'),
+      auth.updatePassword({ session }, 'Correct-Pass-1!x', 'New-Password-Long-1!'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(updatePassword).toHaveBeenCalledOnce();
   });
@@ -266,19 +266,19 @@ describe('AuthService', () => {
     } as unknown as Session & Partial<SessionData>;
     await auth.updatePassword(
       { session },
-      'correct-password',
-      'new-password-long',
+      'Correct-Pass-1!x',
+      'New-Password-Long-1!',
     );
     await expect(auth.currentSession({ session })).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
     await expect(
-      auth.authenticate('user@example.com', 'correct-password'),
+      auth.authenticate('user@example.com', 'Correct-Pass-1!x'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     await expect(
-      auth.authenticate('user@example.com', 'new-password-long'),
+      auth.authenticate('user@example.com', 'New-Password-Long-1!'),
     ).resolves.toBe('user-1');
-    expect(await verify(user.password_hash, 'new-password-long')).toBe(true);
+    expect(await verify(user.password_hash, 'New-Password-Long-1!')).toBe(true);
   });
 
   it('propagates session store errors rather than completing login', async () => {
@@ -309,7 +309,7 @@ describe('AuthService', () => {
       password_hash: passwordHash,
     });
     await expect(
-      auth.authenticate('user@example.com', 'correct-password'),
+      auth.authenticate('user@example.com', 'Correct-Pass-1!x'),
     ).resolves.toBe('user-1');
   });
 
@@ -324,7 +324,7 @@ describe('AuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
     findByEmail.mockResolvedValue(null);
     await expect(
-      auth.authenticate('missing@example.com', 'correct-password'),
+      auth.authenticate('missing@example.com', 'Correct-Pass-1!x'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 

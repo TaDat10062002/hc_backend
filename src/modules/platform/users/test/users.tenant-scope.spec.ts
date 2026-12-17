@@ -191,7 +191,7 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
       await tenant('delete', `/${oldAdmin}`).expect(404);
       await tenant('post', `/${oldAdmin}/restore`).expect(404);
       await tenant('patch', `/${oldAdmin}/password`)
-        .send({ newPassword: 'new-password' })
+        .send({ newPassword: 'New-Password-1!' })
         .expect(404);
       for (const action of ['bulk-delete', 'bulk-restore'])
         await tenant('post', `/${action}`)
@@ -236,7 +236,7 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
     await tenant('delete', `/${memberB}`).expect(404);
     await tenant('post', `/${memberB}/restore`).expect(404);
     await tenant('patch', `/${memberB}/password`)
-      .send({ newPassword: 'new-password' })
+      .send({ newPassword: 'New-Password-1!' })
       .expect(404);
     for (const action of ['bulk-delete', 'bulk-restore'])
       await tenant('post', `/${action}`)
@@ -247,7 +247,7 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
 
   it('manages other users of its own tenant', async () => {
     await tenant('patch', `/${memberA}/password`)
-      .send({ newPassword: 'new-password' })
+      .send({ newPassword: 'New-Password-1!' })
       .expect(200);
     await tenant('patch', `/${memberA}/status`)
       .send({ status: 'INACTIVE' })
@@ -269,7 +269,7 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
       await tenant('delete', `/${adminA}`),
       await tenant('post', '/bulk-delete').send({ ids: [memberA, adminA] }),
       await tenant('patch', `/${adminA}/password`).send({
-        newPassword: 'new-password',
+        newPassword: 'New-Password-1!',
       }),
     ];
     for (const { status, body } of responses)
@@ -284,7 +284,7 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
     const body = {
       name: 'New',
       email: 'new@example.com',
-      password: 'initial-password',
+      password: 'Initial-Pass-1!',
       role_id: supportA,
     };
     await tenant('post')
@@ -305,7 +305,7 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
     await call('get', '/tenant/users', 'root').expect(403);
     await call('get', '/users').expect(403);
     await call('patch', `/users/${memberA}/password`)
-      .send({ newPassword: 'new-password' })
+      .send({ newPassword: 'New-Password-1!' })
       .expect(403);
   });
 });

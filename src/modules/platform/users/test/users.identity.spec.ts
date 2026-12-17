@@ -78,12 +78,12 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
       { EX: 60 },
     );
     await users.password('platform', user.id, {
-      newPassword: 'new-password',
+      newPassword: 'New-Password-1!',
     });
     await expect(auth.authenticate(user.email, 'old-password')).rejects.toThrow(
       'Invalid credentials',
     );
-    await expect(auth.authenticate(user.email, 'new-password')).resolves.toBe(
+    await expect(auth.authenticate(user.email, 'New-Password-1!')).resolves.toBe(
       user.id,
     );
     // Existing session stays usable; there is no session destruction/reset flow.

@@ -34,7 +34,7 @@ redisSuite('Redis-backed authentication', () => {
       status: 'ACTIVE',
       role: null,
       tenant_id: null,
-      password_hash: await hash('correct-password'),
+      password_hash: await hash('Correct-Pass-1!x'),
     };
     const module = await Test.createTestingModule({
       imports: [
@@ -99,7 +99,7 @@ redisSuite('Redis-backed authentication', () => {
     const agent = request.agent(app.getHttpServer());
     const login = await agent
       .post('/auth/login')
-      .send({ email: user.email, password: 'correct-password' })
+      .send({ email: user.email, password: 'Correct-Pass-1!x' })
       .expect(200);
     expect(login.body).toEqual({
       success: true,
@@ -154,7 +154,7 @@ redisSuite('Redis-backed authentication', () => {
     const agent = request.agent(app.getHttpServer());
     await agent
       .post('/auth/login')
-      .send({ email: user.email, password: 'correct-password' })
+      .send({ email: user.email, password: 'Correct-Pass-1!x' })
       .expect(200);
     await agent.get('/auth/me').expect(200);
 
@@ -173,12 +173,12 @@ redisSuite('Redis-backed authentication', () => {
   it('does not create sessions for wrong passwords or inactive accounts', async () => {
     await request(app.getHttpServer())
       .post('/auth/login')
-      .send({ email: user.email, password: 'wrong' })
+      .send({ email: user.email, password: 'Wrong-Pass-123!' })
       .expect(401);
     user.status = 'INACTIVE';
     await request(app.getHttpServer())
       .post('/auth/login')
-      .send({ email: user.email, password: 'correct-password' })
+      .send({ email: user.email, password: 'Correct-Pass-1!x' })
       .expect(401);
     expect(await redis.keys('sess:*')).toHaveLength(0);
   });
@@ -188,12 +188,12 @@ redisSuite('Redis-backed authentication', () => {
     const agent = request.agent(app.getHttpServer());
     const first = await agent
       .post('/auth/login')
-      .send({ email: user.email, password: 'correct-password' })
+      .send({ email: user.email, password: 'Correct-Pass-1!x' })
       .expect(200);
     const oldKey = (await redis.keys('sess:*'))[0];
     const second = await agent
       .post('/auth/login')
-      .send({ email: user.email, password: 'correct-password' })
+      .send({ email: user.email, password: 'Correct-Pass-1!x' })
       .expect(200);
     expect(second.headers['set-cookie']).not.toEqual(
       first.headers['set-cookie'],
@@ -207,7 +207,7 @@ redisSuite('Redis-backed authentication', () => {
     const agent = request.agent(app.getHttpServer());
     await agent
       .post('/auth/login')
-      .send({ email: user.email, password: 'correct-password' })
+      .send({ email: user.email, password: 'Correct-Pass-1!x' })
       .expect(200);
     const keys = await redis.keys('sess:*');
     app.get(RedisService).client.destroy();

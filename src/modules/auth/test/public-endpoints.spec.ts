@@ -51,7 +51,7 @@ describe('Global guard on auth endpoints', () => {
       .expect(200);
     await http()
       .post('/auth/reset-password')
-      .send({ token: 'token', newPassword: 'new-password-long' })
+      .send({ token: 'token', newPassword: 'New-Password-Long-1!' })
       .expect(200);
     expect(auth.login).toHaveBeenCalledOnce();
     expect(passwordReset.request).toHaveBeenCalledOnce();

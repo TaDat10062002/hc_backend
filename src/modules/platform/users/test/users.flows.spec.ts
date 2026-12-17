@@ -151,7 +151,7 @@ describe('Tenant user API lifecycle without database', () => {
         email,
         tenant_id,
         role_id: roles.get(role),
-        password: 'initial-password',
+        password: 'Initial-Pass-1!',
       });
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -193,7 +193,7 @@ describe('Tenant user API lifecycle without database', () => {
     const detail = await api().get(`/api/v1/users/${id}`).expect(200);
     expect(detail.body.data.role).toBe('SUPPORT');
     await api().patch(`/api/v1/users/${id}/status`).send({ status: 'INACTIVE' }).expect(200);
-    await api().patch(`/api/v1/users/${id}/password`).send({ newPassword: 'changed-password' }).expect(200);
+    await api().patch(`/api/v1/users/${id}/password`).send({ newPassword: 'Changed-Pass-1!' }).expect(200);
     await api().delete(`/api/v1/users/${id}`).expect(200);
     await api().post(`/api/v1/users/${id}/restore`).expect(200);
     expect(stored.get(id)).toMatchObject({ tenant_id: source, role_id: roles.get('SUPPORT'), status: 'ACTIVE' });
@@ -207,7 +207,7 @@ describe('Tenant user API lifecycle without database', () => {
       [roles.get('SUPERADMIN')!, 400],
     ] as const) {
       await api().post('/api/v1/users').send({
-        name: 'An', email: 'invalid-role@example.com', password: 'initial-password', tenant_id: source, role_id,
+        name: 'An', email: 'invalid-role@example.com', password: 'Initial-Pass-1!', tenant_id: source, role_id,
       }).expect(status);
       expect(stored.size).toBe(0);
     }
@@ -252,19 +252,19 @@ describe('Tenant user API lifecycle without database', () => {
     await create('over-limit@example.com', source).expect(409); // Includes INACTIVE + ADMIN.
     await api()
       .patch(`/api/v1/users/${id}/password`)
-      .send({ newPassword: 'changed-password' })
+      .send({ newPassword: 'Changed-Pass-1!' })
       .expect(200);
     expect(
-      await verify(stored.get(id)!.password_hash, 'changed-password'),
+      await verify(stored.get(id)!.password_hash, 'Changed-Pass-1!'),
     ).toBe(true);
     expect(
-      await verify(stored.get(id)!.password_hash, 'initial-password'),
+      await verify(stored.get(id)!.password_hash, 'Initial-Pass-1!'),
     ).toBe(false);
     await api().delete(`/api/v1/users/${id}`).expect(200);
     await create('an@example.com').expect(409); // DELETED email remains reserved.
     await api()
       .patch(`/api/v1/users/${id}/password`)
-      .send({ newPassword: 'changed-password' })
+      .send({ newPassword: 'Changed-Pass-1!' })
       .expect(409);
     maxUsers = 1;
     await api().post(`/api/v1/users/${id}/restore`).expect(409);

@@ -10,6 +10,7 @@ describe('PasswordResetService', () => {
   const repository = {
     findByEmail: vi.fn(),
     findById: vi.fn(),
+    findIdentityById: vi.fn(),
     updatePassword: vi.fn(),
   };
   const client = { eval: vi.fn(), set: vi.fn(), getDel: vi.fn(), del: vi.fn() };
@@ -18,7 +19,8 @@ describe('PasswordResetService', () => {
       ({
         GMAIL_USER: 'sender@gmail.com',
         GMAIL_APP_PASSWORD: 'secret',
-        PASSWORD_RESET_URL: 'https://example.com/reset',
+        SUPERADMIN_PASSWORD_RESET_URL: 'https://example.com/reset',
+        TENANT_PASSWORD_RESET_URL: 'https://tenant.example.com/reset',
       })[key],
   };
   const service = new PasswordResetService(
@@ -69,6 +71,20 @@ describe('PasswordResetService', () => {
     expect(client.set.mock.calls[0][0]).not.toContain(token);
   });
 
+  it('sends the link to the SUPERADMIN domain only for SUPERADMIN users', async () => {
+    const user = { id: 'user-1', email: 'u@example.com', status: 'ACTIVE' };
+    repository.findByEmail.mockResolvedValue(user);
+    repository.findIdentityById
+      .mockResolvedValueOnce({ role: 'SUPERADMIN' })
+      .mockResolvedValueOnce({ role: 'ADMIN' });
+    await service.request('u@example.com');
+    await service.request('u@example.com');
+    expect(sendMail.mock.calls[0][0].text).toContain('https://example.com/reset');
+    expect(sendMail.mock.calls[1][0].text).toContain(
+      'https://tenant.example.com/reset',
+    );
+  });
+
   it('limits requests and removes the token when delivery fails', async () => {
     client.eval.mockResolvedValueOnce(4).mockResolvedValueOnce(1);
     repository.findByEmail.mockResolvedValue({
@@ -107,7 +123,8 @@ describe('PasswordResetService', () => {
     for (const missing of [
       'GMAIL_USER',
       'GMAIL_APP_PASSWORD',
-      'PASSWORD_RESET_URL',
+      'SUPERADMIN_PASSWORD_RESET_URL',
+      'TENANT_PASSWORD_RESET_URL',
     ]) {
       const incompleteConfig = {
         get: (key: string) => (key === missing ? undefined : config.get(key)),
@@ -135,16 +152,16 @@ describe('PasswordResetService', () => {
     });
     repository.updatePassword.mockResolvedValue({ count: 1 });
     await expect(
-      service.reset('a'.repeat(64), 'new-password-long'),
+      service.reset('a'.repeat(64), 'New-Password-Long-1!'),
     ).resolves.toEqual({ success: true });
     expect(
       await verify(
         repository.updatePassword.mock.calls[0][2],
-        'new-password-long',
+        'New-Password-Long-1!',
       ),
     ).toBe(true);
     await expect(
-      service.reset('a'.repeat(64), 'new-password-long'),
+      service.reset('a'.repeat(64), 'New-Password-Long-1!'),
     ).rejects.toThrow();
     expect(repository.updatePassword).toHaveBeenCalledOnce();
   });
@@ -152,10 +169,10 @@ describe('PasswordResetService', () => {
   it('rejects invalid or expired tokens without changing a password', async () => {
     client.getDel.mockResolvedValue(null);
     await expect(
-      service.reset('b'.repeat(64), 'new-password-long'),
+      service.reset('b'.repeat(64), 'New-Password-Long-1!'),
     ).rejects.toThrow();
     await expect(
-      service.reset('c'.repeat(64), 'new-password-long'),
+      service.reset('c'.repeat(64), 'New-Password-Long-1!'),
     ).rejects.toThrow();
     expect(repository.updatePassword).not.toHaveBeenCalled();
   });

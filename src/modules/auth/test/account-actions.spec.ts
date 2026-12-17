@@ -49,7 +49,7 @@ describe('Account actions', () => {
     const req = {} as Request;
     const res = { clearCookie } as unknown as Response;
     await controller.updatePassword(
-      { currentPassword: 'old', newPassword: 'new-password-long' },
+      { currentPassword: 'old', newPassword: 'New-Password-Long-1!' },
       req,
       res,
     );
@@ -58,7 +58,7 @@ describe('Account actions', () => {
     updatePassword.mockRejectedValueOnce(new Error('failure'));
     await expect(
       controller.updatePassword(
-        { currentPassword: 'old', newPassword: 'new-password-long' },
+        { currentPassword: 'old', newPassword: 'New-Password-Long-1!' },
         req,
         res,
       ),

@@ -26,14 +26,19 @@ export class PasswordResetService {
     const normalized = email.trim();
     const gmailUser = this.config.get<string>('GMAIL_USER');
     const gmailPassword = this.config.get<string>('GMAIL_APP_PASSWORD');
-    const frontendUrl = this.config.get<string>('PASSWORD_RESET_URL');
-    if (!gmailUser || !gmailPassword || !frontendUrl) {
+    const superadminUrl = this.config.get<string>('SUPERADMIN_PASSWORD_RESET_URL');
+    const tenantUrl = this.config.get<string>('TENANT_PASSWORD_RESET_URL');
+    if (!gmailUser || !gmailPassword || !superadminUrl || !tenantUrl) {
       throw new Error('Gmail and password reset URL configuration is required');
     }
-    const url = new URL(frontendUrl);
-    if (url.protocol !== 'https:' && url.hostname !== 'localhost') {
-      throw new Error('PASSWORD_RESET_URL must use HTTPS');
-    }
+    const superadminResetUrl = this.parseResetUrl(
+      'SUPERADMIN_PASSWORD_RESET_URL',
+      superadminUrl,
+    );
+    const tenantResetUrl = this.parseResetUrl(
+      'TENANT_PASSWORD_RESET_URL',
+      tenantUrl,
+    );
     const rateKey = `auth:reset:rate:${digest(normalized)}`;
     const count = await this.redis.client.eval(
       "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], 900) end; return n",
@@ -42,6 +47,11 @@ export class PasswordResetService {
     if (Number(count) > 3) return { success: true };
     const user = await this.repository.findByEmail(normalized);
     if (!user || !isUsableStatus(user.status)) return { success: true };
+
+    // SUPERADMIN resets on the platform domain; every other role on the tenant domain.
+    const identity = await this.repository.findIdentityById(user.id);
+    const url =
+      identity?.role === 'SUPERADMIN' ? superadminResetUrl : tenantResetUrl;
 
     const token = randomBytes(32).toString('hex');
     const key = `auth:reset:token:${digest(token)}`;
@@ -59,6 +69,14 @@ export class PasswordResetService {
       )
       .catch(() => this.discardToken(key));
     return { success: true };
+  }
+
+  private parseResetUrl(name: string, value: string) {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.hostname !== 'localhost') {
+      throw new Error(`${name} must use HTTPS`);
+    }
+    return url;
   }
 
   private async discardToken(key: string) {

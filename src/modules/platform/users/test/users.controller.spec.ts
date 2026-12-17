@@ -64,7 +64,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     email: ' An@Example.com ',
     tenant_id: tenant,
     role_id: roleId,
-    password: 'initial-password',
+    password: 'Initial-Pass-1!',
   };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -179,7 +179,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
         break;
       default:
         await api().patch(`/api/v1/users/${id}/${action}`).set('x-session', 'yes')
-          .send(action === 'status' ? { status: 'INACTIVE' } : { newPassword: 'new-password' }).expect(200);
+          .send(action === 'status' ? { status: 'INACTIVE' } : { newPassword: 'New-Password-1!' }).expect(200);
     }
     expect(incr).toHaveBeenCalledExactlyOnceWith('users:cache:version');
     repository.findById.mockResolvedValue({ ...row(), name: 'Refreshed' });
@@ -236,7 +236,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       () =>
         api()
           .patch(`/api/v1/users/${id}/password`)
-          .send({ newPassword: 'new-password' }),
+          .send({ newPassword: 'New-Password-1!' }),
     ];
     for (const call of calls) await call().expect(401);
     for (const actor of [
@@ -271,8 +271,8 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     repository.findById.mockResolvedValue({
       ...row(),
       status: 'DELETED',
-      password_hash: 'must-not-leak',
-      password: 'must-not-leak',
+      password_hash: 'Must-Not-Leak-1!',
+      password: 'Must-Not-Leak-1!',
     });
     const result = await api()
       .get(`/api/v1/users/${id}`)
@@ -410,12 +410,15 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     { role: 'EDITOR' },
     { role_id: 'EDITOR' },
     { role_id: null },
-    { confirmPassword: 'initial-password' },
+    { confirmPassword: 'Initial-Pass-1!' },
     { name: ' ' },
     { email: 'bad' },
     { tenant_id: 'bad' },
     { password: 'short' },
     { password: 'a'.repeat(129) },
+    { password: 'alllowercase!!' },
+    { password: 'ALLUPPERCASE!!' },
+    { password: 'NoSpecialChars12' },
     { email_verified_at: '2026-01-01' },
   ])('rejects bad create input %j', async (change) => {
     await api()
@@ -453,7 +456,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
 
   it('normalizes role and tenant UUIDs and preserves the supplied password', async () => {
     const tenantId = 'abcdefab-abcd-4abc-8abc-abcdefabcdef';
-    const password = '  valid password  ';
+    const password = '  Valid Password!  ';
     await api().post('/api/v1/users').set('x-session', 'yes')
       .send({ ...create, role_id: roleId.toUpperCase(), tenant_id: tenantId.toUpperCase(), password }).expect(201);
     const persisted = repository.create.mock.lastCall?.[1];
@@ -562,8 +565,8 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       const call = action === 'create'
-        ? api().post('/api/v1/users').send({ ...create, password: 'private-password' })
-        : api().patch(`/api/v1/users/${id}/password`).send({ newPassword: 'private-password' });
+        ? api().post('/api/v1/users').send({ ...create, password: 'Private-Pass-1!' })
+        : api().patch(`/api/v1/users/${id}/password`).send({ newPassword: 'Private-Pass-1!' });
       const result = await call.set('x-session', 'yes').expect(500);
       expect(result.body).toEqual({
         success: false,
@@ -602,11 +605,11 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     const response = await api()
       .patch(`/api/v1/users/${id}/password`)
       .set('x-session', 'yes')
-      .send({ newPassword: 'new-password' })
+      .send({ newPassword: 'New-Password-1!' })
       .expect(200);
     expect(response.body.data).toEqual({ success: true });
     const saved = repository.updatePassword.mock.lastCall?.[2];
-    expect(await verify(saved, 'new-password')).toBe(true);
+    expect(await verify(saved, 'New-Password-1!')).toBe(true);
     expect(await verify(saved, create.password)).toBe(false);
     expect(del).toHaveBeenCalledTimes(4);
     await api()
