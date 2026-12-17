@@ -21,6 +21,7 @@ describe('AuthRepository identity', () => {
         id: 'user-1',
         tenant_id: 'tenant-1',
         tenantId: 'tenant-1',
+        tenantName: null,
         tenantStatus: null,
         role,
         permissions: {},

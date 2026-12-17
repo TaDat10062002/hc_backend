@@ -30,6 +30,7 @@ export class AuthRepository {
             tenant_id: true,
             tenants: {
               select: {
+                name: true,
                 status: true,
                 tenant_permissions: { select: { permission_code: true } },
               },
@@ -61,6 +62,7 @@ export class AuthRepository {
         return {
           ...identity,
           tenantId: identity.tenant_id,
+          tenantName: tenants?.name ?? null,
           tenantStatus: tenants?.status ?? null,
           role: roles?.code ?? null,
           permissions,

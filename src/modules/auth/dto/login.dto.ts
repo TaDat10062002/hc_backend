@@ -1,10 +1,4 @@
-import {
-  IsEmail,
-  IsNotEmpty,
-  IsString,
-  Length,
-  Matches,
-} from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class LoginDto {
@@ -21,9 +15,6 @@ export class LoginDto {
   })
   @IsString()
   @IsNotEmpty()
-  @Length(12, 128, { message: 'Mật khẩu phải từ 12 đến 128 ký tự.' })
-  @Matches(/[a-z]/, { message: 'Mật khẩu phải có chữ thường.' })
-  @Matches(/[A-Z]/, { message: 'Mật khẩu phải có chữ hoa.' })
-  @Matches(/[^A-Za-z0-9]/, { message: 'Mật khẩu phải có ký tự đặc biệt.' })
+  @MaxLength(128, { message: 'Mật khẩu không được quá 128 ký tự.' })
   password: string;
 }
