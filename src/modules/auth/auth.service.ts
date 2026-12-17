@@ -5,6 +5,10 @@ import { hash, verify } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import { AuthRepository } from './auth.repository.js';
 import { RedisService } from '../../infrastructure/redis/redis.service.js';
+import {
+  AvatarService,
+  type UploadedAvatar,
+} from './services/avatar.service.js';
 import { canAccess, isUsableStatus } from './utils/account-access.js';
 
 const IDENTITY_CACHE_TTL_SECONDS = 60;
@@ -24,10 +28,7 @@ function loginRefusal(tenantStatus: string | null, userStatus?: string) {
       AuthErrorCode.TENANT_LIMIT_EXCEEDED,
       'Tenant has exceeded its package limit',
     );
-  return authError(
-    AuthErrorCode.ACCOUNT_UNAVAILABLE,
-    'Account is unavailable',
-  );
+  return authError(AuthErrorCode.ACCOUNT_UNAVAILABLE, 'Account is unavailable');
 }
 
 export type Identity = Awaited<ReturnType<AuthService['currentUser']>>;
@@ -39,6 +40,7 @@ export class AuthService {
   constructor(
     private readonly repository: AuthRepository,
     private readonly redis: RedisService,
+    private readonly avatars: AvatarService,
   ) {}
 
   async login(email: string, password: string, context: SessionContext) {
@@ -81,7 +83,14 @@ export class AuthService {
     if (!context.session?.userId) {
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
     }
-    return this.resolveIdentity(context.session.userId, context);
+    return this.withAvatarUrl(
+      await this.resolveIdentity(context.session.userId, context),
+    );
+  }
+
+  // The database and identity cache hold the storage path; the API returns the public URL.
+  private withAvatarUrl<T extends { avatar_url: string | null }>(identity: T) {
+    return { ...identity, avatar_url: this.avatars.toUrl(identity.avatar_url) };
   }
 
   async resolveIdentity(
@@ -148,18 +157,32 @@ export class AuthService {
 
   async updateProfile(
     context: SessionContext,
-    data: { name?: string; avatar_url?: string | null },
+    data: { name?: string; remove_avatar?: boolean; file?: UploadedAvatar },
   ) {
     const userId = context.session?.userId;
     if (!userId)
       throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
-    await this.currentUser(userId);
-    const result = await this.repository.updateProfile(userId, data);
-    if (result.count !== 1)
-      throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
+    const current = await this.currentUser(userId);
+    // Validate and store the new image first; nothing is saved if it fails.
+    const newUrl = data.file
+      ? await this.avatars.store(current, data.file)
+      : undefined;
+    const removing = !newUrl && data.remove_avatar === true;
+    try {
+      const result = await this.repository.updateProfile(userId, {
+        name: data.name,
+        avatar_url: newUrl ?? (removing ? null : undefined),
+      });
+      if (result.count !== 1)
+        throw authError(AuthErrorCode.INVALID_SESSION, 'Session is invalid');
+    } catch (error) {
+      await this.avatars.discard(newUrl ?? null);
+      throw error;
+    }
     await this.redis.client.del(`auth:identity:${userId}`);
     await this.redis.client.incr('users:cache:version');
-    return this.currentUser(userId);
+    if (newUrl || removing) await this.avatars.discard(current.avatar_url);
+    return this.withAvatarUrl(await this.currentUser(userId));
   }
 
   async updatePassword(

@@ -1,9 +1,11 @@
-import { IsString, IsUrl, Matches, ValidateIf } from 'class-validator';
+import { IsBoolean, IsString, Matches, ValidateIf } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateProfileDto {
   @ApiPropertyOptional({
-    description: 'Tên hiển thị mới của chính tài khoản đang đăng nhập; không được để trống hoặc chỉ có khoảng trắng.',
+    description:
+      'Tên hiển thị mới của chính tài khoản đang đăng nhập; không được để trống hoặc chỉ có khoảng trắng.',
     example: 'Nguyễn Văn A',
     minLength: 1,
   })
@@ -13,13 +15,14 @@ export class UpdateProfileDto {
   name?: string;
 
   @ApiPropertyOptional({
-    description: 'URL HTTP(S) của ảnh đại diện. Gửi null để xóa ảnh đại diện; bỏ qua trường này để giữ nguyên.',
-    example: 'https://example.com/avatars/user-1.png',
-    type: String,
-    nullable: true,
-    format: 'uri',
+    description:
+      'true để xóa ảnh đại diện hiện tại; bỏ qua nếu đồng thời gửi file avatar. Ảnh mới gửi qua trường file `avatar` (multipart/form-data).',
+    type: Boolean,
   })
-  @ValidateIf((_object, value) => value !== undefined && value !== null)
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
-  avatar_url?: string | null;
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  remove_avatar?: boolean;
 }

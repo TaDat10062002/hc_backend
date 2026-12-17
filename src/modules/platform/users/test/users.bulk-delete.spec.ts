@@ -1,3 +1,4 @@
+import type { AvatarService } from '../../../auth/services/avatar.service.js';
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import {
@@ -41,7 +42,7 @@ describe('Bulk user deletion without database', () => {
   const del = vi.fn();
   const service = new UsersService(
     repository,
-    { client: { del, incr: vi.fn(async () => 1) } } as unknown as RedisService,
+    { client: { del, incr: vi.fn(async () => 1) } } as unknown as RedisService, { toUrl: (value: string | null) => value } as unknown as AvatarService
   );
   beforeEach(() => {
     vi.resetAllMocks();

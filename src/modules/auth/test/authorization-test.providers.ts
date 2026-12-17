@@ -1,3 +1,4 @@
+import type { AvatarService } from '../services/avatar.service.js';
 import { APP_GUARD } from '@nestjs/core';
 import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import type { AuthRepository } from '../auth.repository.js';
@@ -48,7 +49,7 @@ export const authorizationFromUserRow = (
       provide: AuthService,
       useValue: new AuthService(
         repository as unknown as AuthRepository,
-        redis as unknown as RedisService,
+        redis as unknown as RedisService, { toUrl: (value: string | null) => value } as unknown as AvatarService
       ),
     },
   ];

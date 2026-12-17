@@ -1,3 +1,4 @@
+import { AvatarService } from '../../../auth/services/avatar.service.js';
 import { ValidationPipe, type INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { HttpAdapterHost } from '@nestjs/core';
@@ -71,6 +72,10 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       controllers: [UsersController],
       providers: [
         UsersService,
+        {
+          provide: AvatarService,
+          useValue: { toUrl: (value: string | null) => value },
+        },
         ...authorizationFromUserRow(identity),
         { provide: UsersRepository, useValue: repository },
         { provide: RedisService, useValue: { client: { del, get, set, incr } } },

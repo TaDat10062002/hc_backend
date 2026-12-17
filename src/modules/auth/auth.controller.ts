@@ -7,7 +7,10 @@ import {
   Post,
   Req,
   Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
 import { Public } from './decorators/public.decorator.js';
@@ -20,10 +23,16 @@ import { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { UpdatePasswordDto } from './dto/update-password.dto.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import {
+  AVATAR_MAX_BYTES,
+  type UploadedAvatar,
+} from './services/avatar.service.js';
 import { PasswordResetService } from './services/password-reset.service.js';
 import { ResponseMessage } from '../../common/response/response-message.decorator.js';
 import {
   ApiBadRequestResponse,
+  ApiBody,
+  ApiConsumes,
   ApiCookieAuth,
   ApiOkResponse,
   ApiOperation,
@@ -98,24 +107,61 @@ export class AuthController {
       name: identity?.name,
       avatar_url: identity?.avatar_url,
       tenantId: identity?.tenantId,
+      tenantName: identity?.tenantName,
       role: identity?.role,
       permissions: identity?.permissions,
     };
   }
 
   @Patch('update-profile')
+  @UseInterceptors(
+    FileInterceptor('avatar', {
+      // +1 byte so a file just over 1MB reaches the service and gets a coded error.
+      limits: { fileSize: AVATAR_MAX_BYTES + 1, files: 1 },
+    }),
+  )
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Tên hiển thị mới.' },
+        avatar: {
+          type: 'string',
+          format: 'binary',
+          description: 'Ảnh đại diện JPG, JPEG hoặc PNG, tối đa 1MB.',
+        },
+        remove_avatar: {
+          type: 'boolean',
+          description: 'true để xóa ảnh đại diện hiện tại.',
+        },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description:
+      'Dữ liệu không hợp lệ, hoặc ảnh sai định dạng (AUTH_AVATAR_INVALID_TYPE) / lớn hơn 1MB (AUTH_AVATAR_TOO_LARGE).',
+  })
   @ApiUnauthorizedResponse({
     description: 'Phiên không hợp lệ hoặc đã hết hạn.',
   })
   @ApiServiceUnavailableResponse({
     description:
-      'Tạm thời không kiểm tra được phiên (AUTHZ_IDENTITY_UNAVAILABLE).',
+      'Không kiểm tra được phiên (AUTHZ_IDENTITY_UNAVAILABLE) hoặc kho lưu trữ ảnh không khả dụng (STORAGE_UNAVAILABLE).',
   })
   @ApiCookieAuth('helpcenter.sid')
-  @ApiOperation({ summary: 'Cập nhật hồ sơ cá nhân' })
+  @ApiOperation({ summary: 'Cập nhật hồ sơ cá nhân (tên và ảnh đại diện)' })
   @ResponseMessage('Cập nhật hồ sơ thành công')
-  async updateProfile(@Body() body: UpdateProfileDto, @Req() req: Request) {
-    const identity = await this.auth.updateProfile(req, body);
+  async updateProfile(
+    @Body() body: UpdateProfileDto,
+    @UploadedFile() file: UploadedAvatar | undefined,
+    @Req() req: Request,
+  ) {
+    const identity = await this.auth.updateProfile(req, {
+      name: body.name,
+      remove_avatar: body.remove_avatar,
+      file,
+    });
     return { name: identity.name, avatar_url: identity.avatar_url };
   }
 

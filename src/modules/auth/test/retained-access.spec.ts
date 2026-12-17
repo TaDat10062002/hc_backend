@@ -1,3 +1,4 @@
+import type { AvatarService } from '../services/avatar.service.js';
 import { hash } from 'argon2';
 import type { Session, SessionData } from 'express-session';
 import type { ConfigService } from '@nestjs/config';
@@ -25,7 +26,7 @@ describe('RETAINED accounts and tenant status', () => {
   const redis = { client } as unknown as RedisService;
   const auth = new AuthService(
     repository as unknown as AuthRepository,
-    redis,
+    redis, { toUrl: (value: string | null) => value } as unknown as AvatarService
   );
   const send = vi.fn().mockResolvedValue(undefined);
   const reset = new PasswordResetService(

@@ -3,6 +3,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import type { Session, SessionData } from 'express-session';
 import type { AuthRepository } from '../auth.repository.js';
 import { AuthService } from '../auth.service.js';
+import type { AvatarService } from '../services/avatar.service.js';
 import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
 
 describe('AuthService', () => {
@@ -15,6 +16,8 @@ describe('AuthService', () => {
   const set = vi.fn();
   const del = vi.fn();
   const incr = vi.fn();
+  const store = vi.fn();
+  const discard = vi.fn();
   const auth = new AuthService(
     {
       findByEmail,
@@ -24,6 +27,11 @@ describe('AuthService', () => {
       updatePassword,
     } as unknown as AuthRepository,
     { client: { get, set, del, incr } } as unknown as RedisService,
+    {
+      store,
+      discard,
+      toUrl: (v: string | null) => v,
+    } as unknown as AvatarService,
   );
   let passwordHash: string;
 
@@ -41,6 +49,8 @@ describe('AuthService', () => {
     findById.mockReset();
     updateProfile.mockReset();
     updatePassword.mockReset();
+    store.mockReset();
+    discard.mockReset();
   });
 
   afterEach(() => {
@@ -155,12 +165,16 @@ describe('AuthService', () => {
     updateProfile.mockResolvedValue({ count: 1 });
     const session = { userId: 'user-1' } as Session & Partial<SessionData>;
     await expect(
-      auth.updateProfile({ session }, { name: 'New name', avatar_url: null }),
+      auth.updateProfile(
+        { session },
+        { name: 'New name', remove_avatar: true },
+      ),
     ).resolves.toEqual(identity);
     expect(updateProfile).toHaveBeenCalledWith('user-1', {
       name: 'New name',
       avatar_url: null,
     });
+    expect(discard).toHaveBeenCalledWith(undefined);
     expect(del).toHaveBeenCalledWith('auth:identity:user-1');
     expect(incr).toHaveBeenCalledExactlyOnceWith('users:cache:version');
     findIdentityById.mockResolvedValue({ ...identity, id: 'other' });
@@ -169,6 +183,48 @@ describe('AuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(updateProfile).toHaveBeenCalledOnce();
     expect(incr).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores a new avatar, saves its URL and removes the old object', async () => {
+    findIdentityById.mockResolvedValue({
+      id: 'user-1',
+      status: 'ACTIVE',
+      avatar_url: 'https://x/old.png',
+    });
+    store.mockResolvedValue('tenants/t/users/u/new.png');
+    updateProfile.mockResolvedValue({ count: 1 });
+    const session = { userId: 'user-1' } as Session & Partial<SessionData>;
+    const file = { buffer: Buffer.alloc(1), size: 1, mimetype: 'image/png' };
+    await auth.updateProfile({ session }, { file });
+    expect(updateProfile).toHaveBeenCalledWith('user-1', {
+      name: undefined,
+      avatar_url: 'tenants/t/users/u/new.png',
+    });
+    expect(discard).toHaveBeenCalledWith('https://x/old.png');
+  });
+
+  it('keeps the profile unchanged when the avatar is rejected', async () => {
+    findIdentityById.mockResolvedValue({ id: 'user-1', status: 'ACTIVE' });
+    store.mockRejectedValue(new Error('too large'));
+    const session = { userId: 'user-1' } as Session & Partial<SessionData>;
+    const file = { buffer: Buffer.alloc(1), size: 1, mimetype: 'image/png' };
+    await expect(
+      auth.updateProfile({ session }, { name: 'X', file }),
+    ).rejects.toThrow('too large');
+    expect(updateProfile).not.toHaveBeenCalled();
+  });
+
+  it('removes the freshly stored avatar when the profile write fails', async () => {
+    findIdentityById.mockResolvedValue({ id: 'user-1', status: 'ACTIVE' });
+    store.mockResolvedValue('tenants/t/users/u/new.png');
+    updateProfile.mockResolvedValue({ count: 0 });
+    const session = { userId: 'user-1' } as Session & Partial<SessionData>;
+    const file = { buffer: Buffer.alloc(1), size: 1, mimetype: 'image/png' };
+    await expect(
+      auth.updateProfile({ session }, { file }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(discard).toHaveBeenCalledWith('tenants/t/users/u/new.png');
+    expect(incr).not.toHaveBeenCalled();
   });
 
   it('does not invalidate users cache when the profile write changes nothing', async () => {
@@ -200,7 +256,7 @@ describe('AuthService', () => {
     } as unknown as Session & Partial<SessionData>;
     await auth.updateProfile(
       { session },
-      { name: 'Updated', avatar_url: null },
+      { name: 'Updated', remove_avatar: true },
     );
     await expect(auth.currentSession({ session })).resolves.toMatchObject({
       name: 'Updated',
@@ -240,7 +296,11 @@ describe('AuthService', () => {
       password_hash: passwordHash,
     });
     await expect(
-      auth.updatePassword({ session }, 'Correct-Pass-1!x', 'New-Password-Long-1!'),
+      auth.updatePassword(
+        { session },
+        'Correct-Pass-1!x',
+        'New-Password-Long-1!',
+      ),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(updatePassword).toHaveBeenCalledOnce();
   });

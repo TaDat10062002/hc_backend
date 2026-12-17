@@ -22,6 +22,8 @@ const PUBLIC = [
   'post /auth/login',
   'post /auth/forgot-password',
   'post /auth/reset-password',
+  // Avatar images are loaded by <img> tags, which cannot send the session cookie cross-origin.
+  'get /avatars/{path}',
 ];
 
 // Walks every registered route, so a new unprotected endpoint fails here.
@@ -113,7 +115,7 @@ describe('Protection of every application route', () => {
 
   // Routes that only need a session.
   const sessionOnly = (path: string) =>
-    path === '/' || path.startsWith('/auth/');
+    path === '/' || path.startsWith('/auth/') || path.startsWith('/avatars/');
   it.each([
     [
       'SUPERADMIN',

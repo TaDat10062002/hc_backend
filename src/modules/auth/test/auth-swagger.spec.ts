@@ -26,7 +26,6 @@ describe('Auth Swagger bodies', () => {
         ['login', ['email', 'password']],
         ['forgot-password', ['email']],
         ['reset-password', ['token', 'newPassword']],
-        ['update-profile', []],
         ['update-password', ['currentPassword', 'newPassword']],
       ] as const;
       for (const [path, required] of expected) {
@@ -46,8 +45,17 @@ describe('Auth Swagger bodies', () => {
           expect(property.description).toBeTruthy();
         }
       }
-      const profile = document.components.schemas.UpdateProfileDto;
-      expect(profile.properties?.avatar_url?.nullable).toBe(true);
+      const profile =
+        document.paths['/auth/update-profile']?.patch?.requestBody?.content?.[
+          'multipart/form-data'
+        ]?.schema;
+      expect(Object.keys(profile?.properties ?? {}).sort()).toEqual([
+        'avatar',
+        'name',
+        'remove_avatar',
+      ]);
+      expect(profile?.properties?.avatar?.format).toBe('binary');
+      expect(document.paths['/auth/avatar']).toBeUndefined();
     } finally {
       await app.close();
     }

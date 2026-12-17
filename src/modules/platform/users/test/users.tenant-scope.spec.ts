@@ -1,3 +1,4 @@
+import { AvatarService } from '../../../auth/services/avatar.service.js';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
@@ -112,6 +113,10 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
       controllers: [UsersController, TenantUsersController],
       providers: [
         UsersService,
+        {
+          provide: AvatarService,
+          useValue: { toUrl: (value: string | null) => value },
+        },
         UsersRepository,
         { provide: PrismaService, useValue: db },
         { provide: RedisService, useValue: redis },

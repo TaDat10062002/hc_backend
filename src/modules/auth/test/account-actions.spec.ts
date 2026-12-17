@@ -14,7 +14,8 @@ describe('Account actions', () => {
     for (const input of [
       { email: 'other@example.com' },
       { name: '  ' },
-      { avatar_url: 'not-a-url' },
+      { avatar_url: 'https://example.com/a.png' },
+      { remove_avatar: 'yes' },
     ]) {
       expect(
         await validate(plainToInstance(UpdateProfileDto, input), options),
@@ -22,7 +23,7 @@ describe('Account actions', () => {
     }
     expect(
       await validate(
-        plainToInstance(UpdateProfileDto, { avatar_url: null }),
+        plainToInstance(UpdateProfileDto, { remove_avatar: 'true' }),
         options,
       ),
     ).toHaveLength(0);
@@ -93,7 +94,7 @@ describe('Account actions', () => {
       controller.login({ email: identity.email, password: 'password' }, req),
     ).resolves.toBeUndefined();
     await expect(
-      controller.updateProfile({ name: 'User' }, req),
+      controller.updateProfile({ name: 'User' }, undefined, req),
     ).resolves.toEqual({ name: 'User', avatar_url: null });
     await expect(controller.me(req)).resolves.toEqual({
       id: 'user-1',

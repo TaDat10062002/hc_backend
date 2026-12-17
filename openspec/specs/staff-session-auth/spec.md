@@ -33,7 +33,7 @@ Hệ thống MUST xác định role của tài khoản từ liên kết `users.r
 - **THEN** `permissions` là object rỗng
 
 ### Requirement: Đăng nhập nhân sự
-Hệ thống MUST xác thực nhân sự bằng email và mật khẩu, và chỉ tạo session mới cho tài khoản đủ điều kiện theo requirement "Xét tenant trước" và "Xét user sau" với thông tin đăng nhập hợp lệ. Trong đặc tả này, "tài khoản đang hoạt động" gồm user `ACTIVE` và `RETAINED`.
+Hệ thống MUST xác thực nhân sự bằng email và mật khẩu, MUST NOT áp dụng quy tắc độ mạnh cho mật khẩu khi đăng nhập (chỉ yêu cầu chuỗi không trống, tối đa 128 ký tự), và chỉ tạo session mới cho tài khoản đủ điều kiện theo requirement "Xét tenant trước" và "Xét user sau" với thông tin đăng nhập hợp lệ. Trong đặc tả này, "tài khoản đang hoạt động" gồm user `ACTIVE` và `RETAINED`.
 
 #### Scenario: Đăng nhập thành công
 - **WHEN** tài khoản nhân sự đủ điều kiện đăng nhập cung cấp thông tin đăng nhập hợp lệ
@@ -68,7 +68,12 @@ Hệ thống MUST cung cấp danh tính hiện tại của nhân sự đã xác 
 
 #### Scenario: Lấy danh tính hiện tại
 - **WHEN** request với session hợp lệ yêu cầu danh tính hiện tại
-- **THEN** hệ thống trả về `id`, `email`, `name`, `avatar_url`, `tenantId`, `role` và `permissions`
+- **THEN** hệ thống trả về `id`, `email`, `name`, `avatar_url`, `tenantId`, `tenantName`, `role` và `permissions`
+
+#### Scenario: Tên tenant trong danh tính
+- **WHEN** tài khoản thuộc một tenant
+- **THEN** `tenantName` là tên của tenant đó
+- **AND** `tenantName` là null khi tài khoản không thuộc tenant (ví dụ `SUPERADMIN`)
 
 #### Scenario: Danh tính không khớp session
 - **WHEN** request `/api/v1/auth/me` không có session hợp lệ, không xác định được tài khoản hoặc danh tính nhận được có user ID khác user ID trong session
@@ -110,26 +115,50 @@ Hệ thống MUST từ chối xác thực khi Redis không thể lấy hoặc l�
 - **THEN** hệ thống không xác thực request bằng session không thể truy cập hoặc chưa được lưu
 
 ### Requirement: Cập nhật hồ sơ cá nhân
-Hệ thống MUST cho tài khoản đang hoạt động với session hợp lệ cập nhật tên và `avatar_url` của chính mình, xác định tài khoản từ session thay vì tin ID do client cung cấp. `avatar_url` MUST cho phép null và mặc định null khi chưa có avatar. Hệ thống MUST NOT cho cập nhật email, role, tenant hoặc trạng thái qua thao tác này.
+Hệ thống MUST cho tài khoản đang hoạt động với session hợp lệ cập nhật tên và ảnh đại diện của chính mình bằng một request `PATCH /auth/update-profile`, xác định tài khoản từ session thay vì tin ID do client cung cấp. Request MAY là `application/json` hoặc `multipart/form-data` và chỉ được có các trường `name` (không trống), `avatar` (file ảnh, chỉ ở multipart) và `remove_avatar` (boolean, `true` để xóa ảnh); MUST từ chối `avatar_url` hay bất kỳ trường nào khác. `avatar_url` MUST cho phép null và mặc định null khi chưa có avatar. Hệ thống MUST NOT cho cập nhật email, role, tenant hoặc trạng thái qua thao tác này.
 
-#### Scenario: Cập nhật hồ sơ
-- **WHEN** nhân sự gửi tên hợp lệ hoặc URL avatar hợp lệ
-- **THEN** hệ thống lưu các trường được gửi, xóa cache danh tính, làm mất hiệu lực cache danh sách người dùng và trả về `name`, `avatar_url` mới
+File `avatar` MUST là JPG/JPEG hoặc PNG, được xác định cả bằng MIME type lẫn chữ ký nội dung (magic bytes), và MUST có dung lượng từ 1MB (1.048.576 byte) trở xuống. File sai định dạng MUST bị từ chối với HTTP 400 mã `AUTH_AVATAR_INVALID_TYPE`; file lớn hơn 1MB MUST bị từ chối với HTTP 400 mã `AUTH_AVATAR_TOO_LARGE`. Ảnh MUST được lưu ở Supabase Storage, bucket public `avatars` (giới hạn 1MB, chỉ `image/jpeg` và `image/png`), tại `tenants/{tenantId}/users/{userId}/{uuid}.{png|jpg}` hoặc `platform/users/{userId}/{uuid}.{png|jpg}` khi tài khoản không thuộc tenant; tên file MUST là UUID mới cho mỗi lần tải. Hệ thống MUST kiểm tra và lưu ảnh trước, rồi cập nhật `name` và `avatar_url` trong một lần ghi; cột `avatar_url` MUST chỉ lưu đường dẫn object (ví dụ `tenants/{tenantId}/users/{userId}/{uuid}.jpg`), MUST NOT lưu URL đầy đủ; nếu ghi lỗi MUST xóa ảnh vừa lưu, nếu thành công MUST xóa ảnh cũ (best effort, lỗi xóa không làm thất bại yêu cầu). Khi gửi cả `avatar` lẫn `remove_avatar=true`, `avatar` được ưu tiên. Nếu Storage chưa cấu hình hoặc lỗi, hệ thống MUST trả HTTP 503 mã `STORAGE_UNAVAILABLE` và không đổi hồ sơ. Sau khi cập nhật, hệ thống MUST xóa cache danh tính, làm mất hiệu lực cache danh sách người dùng và trả `name`, `avatar_url` mới. Mọi API trả `avatar_url` (`GET /auth/me`, `PATCH /auth/update-profile`, API người dùng) MUST ghép đường dẫn thành URL `{BACKEND_PUBLIC_URL}/api/v1/avatars/{path}` (tên miền công khai của BE; để trống thì trả URL tương đối `/api/v1/avatars/{path}`); `avatar_url` null thì trả null; giá trị cũ đã là URL đầy đủ được trả nguyên.
+
+`GET /avatars/{path}` MUST là route công khai (không cần session, để thẻ `<img>` tải được), chỉ phục vụ đường dẫn đúng mẫu do hệ thống tạo (`tenants/{uuid}|platform` / `users/{uuid}` / `{uuid}.png|jpg`), lấy file từ Storage rồi trả với `Content-Type` gốc và `Cache-Control: public, max-age=31536000, immutable`; đường dẫn sai mẫu hoặc không tồn tại MUST trả 404.
+
+#### Scenario: Cập nhật tên
+- **WHEN** nhân sự gửi tên hợp lệ
+- **THEN** hệ thống lưu tên, xóa cache danh tính, làm mất hiệu lực cache danh sách người dùng và trả về `name`, `avatar_url` mới
+
+#### Scenario: Tải ảnh hợp lệ cùng tên
+- **WHEN** nhân sự thuộc tenant `T` gửi multipart gồm `name` và file PNG 500KB trường `avatar`
+- **THEN** hệ thống lưu file vào `avatars/tenants/T/users/{userId}/{uuid}.png`, cập nhật `name` và `avatar_url` thành URL công khai trong một lần ghi, xóa ảnh cũ và trả `name`, `avatar_url`
 
 #### Scenario: Xóa avatar
-- **WHEN** nhân sự gửi `avatar_url` là null
-- **THEN** hệ thống lưu avatar là null
+- **WHEN** nhân sự gửi `remove_avatar` là `true`
+- **THEN** hệ thống lưu avatar là null và xóa ảnh cũ trên Storage
 
-#### Scenario: Từ chối cập nhật không hợp lệ
-- **WHEN** request không có session hợp lệ, tên rỗng, URL không hợp lệ hoặc yêu cầu thay đổi trường không được phép
-- **THEN** hệ thống từ chối request và không thay đổi hồ sơ
+#### Scenario: Ảnh vượt 1MB
+- **WHEN** nhân sự gửi file ảnh lớn hơn 1MB
+- **THEN** hệ thống trả 400 `AUTH_AVATAR_TOO_LARGE`, không lưu file và không đổi hồ sơ
 
-#### Scenario: Danh tính không khớp khi cập nhật hồ sơ
-- **WHEN** tài khoản được yêu cầu cập nhật không khớp tài khoản trong session hoặc tài khoản trong session không còn hoạt động
-- **THEN** hệ thống trả lỗi và không thay đổi hồ sơ
+#### Scenario: Sai định dạng hoặc giả mạo
+- **WHEN** nhân sự gửi file GIF/WebP/PDF, hoặc file có MIME `image/png` nhưng nội dung không phải PNG/JPEG
+- **THEN** hệ thống trả 400 `AUTH_AVATAR_INVALID_TYPE`, không lưu file và không đổi hồ sơ
+
+#### Scenario: Từ chối URL avatar tùy ý
+- **WHEN** nhân sự gửi `avatar_url` là một URL hoặc chuỗi bất kỳ
+- **THEN** hệ thống trả lỗi validation và không thay đổi hồ sơ
+
+#### Scenario: Xem ảnh đại diện
+- **WHEN** trình duyệt gọi `GET /api/v1/avatars/{path}` hợp lệ không kèm session
+- **THEN** hệ thống trả ảnh với `Content-Type` đúng và cache dài hạn
+
+#### Scenario: Đường dẫn ảnh không hợp lệ
+- **WHEN** gọi `GET /api/v1/avatars/{path}` với đường dẫn sai mẫu (ví dụ `../x`) hoặc ảnh không tồn tại
+- **THEN** hệ thống trả 404
+
+#### Scenario: Storage không khả dụng
+- **WHEN** Storage chưa cấu hình hoặc từ chối upload
+- **THEN** hệ thống trả 503 `STORAGE_UNAVAILABLE` và hồ sơ giữ nguyên
 
 ### Requirement: Khôi phục mật khẩu qua Gmail
-Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email và gửi liên kết đặt lại qua Gmail cho tài khoản đang hoạt động. Mật khẩu mới MUST dài từ 12 đến 128 ký tự. Token MUST khó đoán, có thời hạn, chỉ sử dụng một lần và không được trả trong response yêu cầu khôi phục. Response MUST NOT tiết lộ tài khoản có tồn tại hay không.
+Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email và gửi liên kết đặt lại qua Gmail cho tài khoản đang hoạt động. Mật khẩu mới MUST dài từ 12 đến 128 ký tự và có chữ thường, chữ hoa, ký tự đặc biệt. Token MUST khó đoán, có thời hạn, chỉ sử dụng một lần và không được trả trong response yêu cầu khôi phục. Response MUST NOT tiết lộ tài khoản có tồn tại hay không.
 
 #### Scenario: Yêu cầu khôi phục
 - **WHEN** người dùng gửi email hợp lệ để yêu cầu khôi phục
@@ -153,7 +182,7 @@ Hệ thống MUST cho phép yêu cầu khôi phục mật khẩu bằng email v�
 - **THEN** hệ thống từ chối đặt lại và không thay đổi mật khẩu
 
 ### Requirement: Đổi mật khẩu khi đã xác thực
-Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ đổi mật khẩu của chính mình sau khi xác minh mật khẩu hiện tại, xác định tài khoản từ session thay vì tin ID do client cung cấp; mật khẩu mới MUST dài từ 12 đến 128 ký tự và được lưu dưới dạng băm. Sau khi đổi thành công, hệ thống MUST hủy session hiện tại và xóa cookie để người dùng đăng nhập lại.
+Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ đổi mật khẩu của chính mình sau khi xác minh mật khẩu hiện tại, xác định tài khoản từ session thay vì tin ID do client cung cấp; mật khẩu mới MUST dài từ 12 đến 128 ký tự, có chữ thường, chữ hoa, ký tự đặc biệt và được lưu dưới dạng băm. Sau khi đổi thành công, hệ thống MUST hủy session hiện tại và xóa cookie để người dùng đăng nhập lại.
 
 #### Scenario: Đổi mật khẩu thành công
 - **WHEN** nhân sự cung cấp mật khẩu hiện tại đúng và mật khẩu mới hợp lệ
@@ -173,7 +202,7 @@ Hệ thống MUST cho tài khoản đang hoạt động có session hợp lệ �
 Lỗi nghiệp vụ auth MUST trả HTTP 401 kèm trường `code` để frontend ánh xạ: `AUTH_INVALID_CREDENTIALS`, `AUTH_ACCOUNT_UNAVAILABLE`, `AUTH_TENANT_INACTIVE`, `AUTH_TENANT_DELETED`, `AUTH_TENANT_LIMIT_EXCEEDED`, `AUTH_INVALID_CURRENT_PASSWORD`, `AUTH_INVALID_SESSION`, `AUTH_SESSION_UNAVAILABLE` hoặc `AUTH_INVALID_RESET_LINK`. Mã lỗi theo trạng thái tenant hoặc user MUST chỉ được trả sau khi email và mật khẩu đúng.
 
 #### Scenario: Sai thông tin đăng nhập
-- **WHEN** email không tồn tại hoặc mật khẩu sai, bất kể trạng thái tenant và user
+- **WHEN** email không tồn tại hoặc mật khẩu sai (kể cả mật khẩu ngắn hoặc không đủ độ mạnh), bất kể trạng thái tenant và user
 - **THEN** hệ thống trả 401 với `code` là `AUTH_INVALID_CREDENTIALS`
 
 #### Scenario: Sai mật khẩu hiện tại

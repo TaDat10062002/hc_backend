@@ -1,3 +1,4 @@
+import type { AvatarService } from '../../../auth/services/avatar.service.js';
 import { hash } from 'argon2';
 import { AuthService } from '../../../auth/auth.service.js';
 import type { AuthRepository } from '../../../auth/auth.repository.js';
@@ -47,7 +48,7 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
         findIdentityById: identity,
         findByEmail: async () => ({ ...user, password_hash: passwordHash }),
       } as unknown as AuthRepository,
-      redis,
+      redis, { toUrl: (value: string | null) => value } as unknown as AvatarService
     );
     const users = new UsersService(
       {
@@ -60,7 +61,7 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
           return user;
         },
       } as unknown as UsersRepository,
-      redis,
+      redis, { toUrl: (value: string | null) => value } as unknown as AvatarService
     );
     const context = {
       session: {

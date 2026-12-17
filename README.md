@@ -255,7 +255,9 @@ Redis dùng cho hàng đợi nên đặt `maxmemory-policy noeviction` để job
 
 ### Hồ sơ và mật khẩu
 
-Sau khi áp dụng migration `add_user_avatar_url`, tài khoản có session hợp lệ dùng `PATCH /api/v1/auth/update-profile` với `name` và/hoặc `avatar_url`; gửi `avatar_url: null` để xóa avatar. Không thể sửa email qua API này. `GET /api/v1/auth/me` trả hồ sơ mới sau khi cập nhật.
+Sau khi áp dụng migration `add_user_avatar_url`, tài khoản có session hợp lệ dùng `PATCH /api/v1/auth/update-profile` để đổi tên và ảnh đại diện trong một request. Dùng `multipart/form-data` với `name`, `avatar` (file) và/hoặc `remove_avatar=true` để xóa ảnh (JSON chỉ có `name`/`remove_avatar` cũng được). Không còn nhận `avatar_url`, và không thể sửa email qua API này. `GET /api/v1/auth/me` trả hồ sơ mới sau khi cập nhật.
+
+File `avatar` chỉ nhận JPG/JPEG/PNG (kiểm tra cả nội dung file), tối đa 1MB (1.048.576 byte). Lỗi: `400 AUTH_AVATAR_INVALID_TYPE`, `400 AUTH_AVATAR_TOO_LARGE`, `503 STORAGE_UNAVAILABLE`. Ảnh lưu ở Supabase Storage, bucket `AVATARS_BUCKET` (mặc định `avatars`), đường dẫn `tenants/{tenantId}/users/{userId}/{uuid}.{png|jpg}` (tài khoản không thuộc tenant: `platform/users/{userId}/{uuid}.{png|jpg}`). Cột `avatar_url` chỉ lưu đường dẫn này; các API trả `avatar_url` ghép thành `{BACKEND_PUBLIC_URL}/api/v1/avatars/{path}` (để trống `BACKEND_PUBLIC_URL` thì trả URL tương đối). `GET /api/v1/avatars/{path}` là route công khai, BE lấy ảnh từ Storage và trả kèm cache dài hạn. Ảnh cũ bị xóa sau khi đổi. Cấu hình `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `AVATARS_BUCKET`, `BACKEND_PUBLIC_URL` rồi chạy `npm run storage:create-avatar-bucket` một lần để tạo bucket.
 
 Gửi `PATCH /api/v1/auth/update-password` với `currentPassword` và `newPassword` để đổi mật khẩu. Mật khẩu mới dài từ 12 đến 128 ký tự. Sau khi đổi thành công, session hiện tại bị hủy và người dùng phải đăng nhập lại; các session khác được giữ nguyên.
 

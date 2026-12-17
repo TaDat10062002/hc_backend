@@ -1,3 +1,4 @@
+import { AvatarService } from '../../../auth/services/avatar.service.js';
 import { randomUUID } from 'node:crypto';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -158,6 +159,10 @@ describe('Tenant user API lifecycle without database', () => {
       controllers: [UsersController],
       providers: [
         UsersService,
+        {
+          provide: AvatarService,
+          useValue: { toUrl: (value: string | null) => value },
+        },
         UsersRepository,
         ...authorizationFromUserRow(() => prisma.users.findUnique()),
         { provide: PrismaService, useValue: prisma },

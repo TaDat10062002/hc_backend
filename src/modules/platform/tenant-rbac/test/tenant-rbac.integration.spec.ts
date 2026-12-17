@@ -1,3 +1,4 @@
+import type { AvatarService } from '../../../auth/services/avatar.service.js';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Test } from '@nestjs/testing';
@@ -126,7 +127,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
         { provide: APP_GUARD, useClass: AuthorizationGuard },
         {
           provide: AuthService,
-          useValue: new AuthService(auth, redis as unknown as RedisService),
+          useValue: new AuthService(auth, redis as unknown as RedisService, { toUrl: (value: string | null) => value } as unknown as AvatarService),
         },
       ],
     })
@@ -773,7 +774,7 @@ suite('Tenant RBAC PostgreSQL and HTTP integration', () => {
       role_id: role,
       user_ids: [editor],
     });
-    const service = new AuthService(auth, redis as unknown as RedisService);
+    const service = new AuthService(auth, redis as unknown as RedisService, { toUrl: (value: string | null) => value } as unknown as AvatarService);
     const session = {
       userId: editor,
       role: 'STALE',

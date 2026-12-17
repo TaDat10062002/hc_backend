@@ -1,3 +1,4 @@
+import { AvatarService } from '../../auth/services/avatar.service.js';
 import {
   HttpException,
   Injectable,
@@ -88,6 +89,7 @@ export class UsersService {
   constructor(
     private readonly repository: UsersRepository,
     private readonly redis: RedisService,
+    private readonly avatars: AvatarService,
   ) {}
 
   private detail(row: UserRow) {
@@ -95,7 +97,7 @@ export class UsersService {
       id: row.id,
       name: row.name,
       email: row.email,
-      avatar_url: row.avatar_url,
+      avatar_url: this.avatars.toUrl(row.avatar_url),
       tenant_id: row.tenant_id,
       role: row.roles?.code ?? null,
       role_id: row.role_id,

@@ -1,3 +1,4 @@
+import type { AvatarService } from '../services/avatar.service.js';
 import { Logger } from '@nestjs/common';
 import type { RedisService } from '../../../infrastructure/redis/redis.service.js';
 import type { AuthRepository } from '../auth.repository.js';
@@ -9,7 +10,7 @@ describe('AuthService.resolveIdentity', () => {
   const set = vi.fn();
   const auth = new AuthService(
     { findIdentityById } as unknown as AuthRepository,
-    { client: { get, set } } as unknown as RedisService,
+    { client: { get, set } } as unknown as RedisService, { toUrl: (value: string | null) => value } as unknown as AvatarService
   );
   const identity = { id: 'user-1', status: 'ACTIVE', permissions: {} };
 
