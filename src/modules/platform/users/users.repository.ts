@@ -120,20 +120,45 @@ export class UsersRepository {
     });
   }
 
-  update(id: string, data: UpdateUserDto): Promise<UserRow> {
+  update(scope: UserScope, id: string, data: UpdateUserDto): Promise<UserRow> {
     return this.transaction(async (tx) => {
-      const current = await this.lockUser(tx, 'platform', id);
+      const current = await this.lockUser(tx, scope, id);
+      this.checkNotSelf(scope, [id]);
       // ADMIN đã xóa vẫn được đổi sang quyền khác, nhưng không được đổi tên.
       const deletedAdminRoleChange =
         current.status === 'DELETED' &&
         current.roles?.code === 'ADMIN' &&
         data.role_id !== undefined &&
-        data.name === undefined;
+        data.name === undefined &&
+        data.email === undefined;
       if (!deletedAdminRoleChange) this.checkStatus(current, false);
+      if (data.email !== undefined && data.email !== current.email) {
+        // DELETED users do not hold their email.
+        const taken = await tx.users.findFirst({
+          where: {
+            email: data.email,
+            status: { not: 'DELETED' },
+            id: { not: id },
+          },
+          select: { id: true },
+        });
+        if (taken)
+          throw userError(
+            UserErrorCode.EMAIL_ALREADY_EXISTS,
+            'User email already exists.',
+            409,
+          );
+      }
       const role =
         data.role_id !== undefined
           ? await this.findAssignableRole(tx, current.tenant_id!, data.role_id)
           : undefined;
+      if (scope !== 'platform' && role?.code === 'ADMIN')
+        throw userError(
+          UserErrorCode.ADMIN_ROLE_NOT_ALLOWED,
+          'ADMIN cannot assign the ADMIN role.',
+          400,
+        );
       await this.checkActiveAdmin(
         tx,
         current.tenant_id!,
@@ -145,6 +170,7 @@ export class UsersRepository {
         where: { id },
         data: {
           ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.email !== undefined ? { email: data.email } : {}),
           ...(role ? { role_id: role.id } : {}),
           updated_at: new Date(),
         },

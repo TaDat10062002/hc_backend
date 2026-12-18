@@ -52,7 +52,7 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
     );
     const users = new UsersService(
       {
-        update: async (_id: string, data: { name?: string }) => {
+        update: async (_scope: string, _id: string, data: { name?: string }) => {
           Object.assign(user, data);
           return user;
         },
@@ -70,7 +70,7 @@ describe('Tenant user edits and auth (in-memory dependencies)', () => {
       },
     } as unknown as Parameters<AuthService['currentSession']>[0];
     expect((await auth.currentSession(context)).name).toBe('Before');
-    await users.update(user.id, { name: 'After' });
+    await users.update('platform', user.id, { name: 'After' });
     expect((await auth.currentSession(context)).name).toBe('After');
     expect(identity).toHaveBeenCalledTimes(2);
     expect(redis.client.set).toHaveBeenLastCalledWith(

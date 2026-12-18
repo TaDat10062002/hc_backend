@@ -6,7 +6,9 @@ export class AuthRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   findByEmail(email: string) {
-    return this.prisma.users.findUnique({ where: { email } });
+    return this.prisma.users.findFirst({
+      where: { email, status: { not: 'DELETED' } },
+    });
   }
 
   async findIdentityById(userId: string) {

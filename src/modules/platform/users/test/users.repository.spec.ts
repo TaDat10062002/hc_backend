@@ -31,7 +31,7 @@ function perform(
     case 'create':
       return repository.create('platform', operation);
     case 'update':
-      return repository.update(id!, operation.data);
+      return repository.update('platform', id!, operation.data);
     case 'status':
       return repository.setStatus('platform', id!, operation.status);
     case 'delete':

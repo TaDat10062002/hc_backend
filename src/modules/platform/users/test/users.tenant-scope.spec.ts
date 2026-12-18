@@ -305,8 +305,7 @@ describe('Tenant scope of /tenant/users (in-memory database)', () => {
     expect(created.body.data.tenant_id).toBe(tenantA);
   });
 
-  it('has no profile update route and keeps both audiences apart', async () => {
-    await tenant('patch', `/${memberA}`).send({ name: 'x' }).expect(404);
+  it('keeps both audiences apart', async () => {
     await call('get', '/tenant/users', 'root').expect(403);
     await call('get', '/users').expect(403);
     await call('patch', `/users/${memberA}/password`)

@@ -32,7 +32,7 @@ model tenants {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model users {
   id                 String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  email              String       @unique(map: "users_email_unique")
+  email              String       @unique(map: "users_email_unique", where: raw("(status <> 'DELETED'::user_status)"))
   password_hash      String
   name               String
   status             user_status  @default(ACTIVE)

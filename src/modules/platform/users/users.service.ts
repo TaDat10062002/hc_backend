@@ -146,6 +146,7 @@ export class UsersService {
           }
         : {}),
     };
+
     const [items, total] = await this.repository.list(
       scope,
       page,
@@ -155,6 +156,7 @@ export class UsersService {
         ? { AND: [where, assignableWhere(query.exclude_role_id)] }
         : where,
     );
+
     const totalPages = Math.ceil(total / limit);
     const result = {
       items: items.map((row) => this.detail(row)),
@@ -222,7 +224,7 @@ export class UsersService {
     return this.detail(row);
   }
 
-  async update(id: string, dto: UpdateUserDto) {
+  async update(scope: UserScope, id: string, dto: UpdateUserDto) {
     if (!Object.values(dto).some((v) => v !== undefined))
       throw userError(
         UserErrorCode.EMPTY_UPDATE,
@@ -231,7 +233,7 @@ export class UsersService {
       );
     let row: UserRow;
     try {
-      row = await this.repository.update(id, dto);
+      row = await this.repository.update(scope, id, dto);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -349,11 +351,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       )
-        throw userError(
-          UserErrorCode.ACTIVE_ADMIN_ALREADY_EXISTS,
-          'Tenant already has an ACTIVE ADMIN.',
-          409,
-        );
+        throw this.uniqueConflict(error);
       throw new InternalServerErrorException('Unable to restore users.');
     }
     for (const id of dto.ids) {

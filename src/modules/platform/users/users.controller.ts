@@ -160,7 +160,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Create an ACTIVE tenant user',
     description:
-      'Requires name, email, password, tenant_id and role_id (UUID). Use a role from the tenant role cursor or a system role other than SUPERADMIN. The old role field and confirmPassword are rejected; tenant_id remains required. Target tenant and registration must be ACTIVE, package must exist, capacity must be available. Email is globally unique including DELETED users. Existing ADMIN checks and tenant-registration activation remain unchanged.',
+      'Requires name, email, password, tenant_id and role_id (UUID). Use a role from the tenant role cursor or a system role other than SUPERADMIN. The old role field and confirmPassword are rejected; tenant_id remains required. Target tenant and registration must be ACTIVE, package must exist, capacity must be available. Email must be unique among non-DELETED users. Existing ADMIN checks and tenant-registration activation remain unchanged.',
   })
   @ApiCreatedResponse({ content: response(user) })
   @ResponseMessage('User created successfully')
@@ -170,14 +170,14 @@ export class UsersController {
 
   @Patch(':id')
   @ApiOperation({
-    summary: 'Update the name and/or role of a tenant user',
+    summary: 'Update the name, email and/or role of a tenant user',
     description:
-      'Accepts name and role_id (UUID), at least one of them. The role must belong to the tenant of the user or be a system role other than SUPERADMIN; a tenant keeps at most one ACTIVE ADMIN. Tenant and email cannot be changed. DELETED users cannot be updated, except that a DELETED ADMIN accepts role_id without name and stays DELETED.',
+      'Accepts name, email and role_id (UUID), at least one of them. Email must not belong to another non-DELETED user (409 otherwise). The role must belong to the tenant of the user or be a system role other than SUPERADMIN; a tenant keeps at most one ACTIVE ADMIN. Tenant cannot be changed. DELETED users cannot be updated, except that a DELETED ADMIN accepts role_id without name or email and stays DELETED.',
   })
   @ApiOkResponse({ content: response(user) })
   @ResponseMessage('User updated successfully')
   update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateUserDto) {
-    return this.users.update(id, dto);
+    return this.users.update('platform', id, dto);
   }
 
   @Patch(':id/status')
@@ -293,10 +293,7 @@ export class TenantUsersController {
   })
   @ApiOkResponse({ content: response({ retainedCount: 2 }) })
   @ResponseMessage('Retained users updated successfully')
-  retain(
-    @CurrentIdentity() identity: Identity,
-    @Body() dto: RetainUsersDto,
-  ) {
+  retain(@CurrentIdentity() identity: Identity, @Body() dto: RetainUsersDto) {
     return this.users.retain(tenantScope(identity), dto);
   }
 
@@ -350,6 +347,22 @@ export class TenantUsersController {
       ...dto,
       tenant_id: identity.tenantId!,
     });
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary: 'Update the name, email and/or role of a user in your tenant',
+    description:
+      'Accepts name, email and role_id (UUID), at least one of them. Email must not belong to another non-DELETED user (409). The role must belong to your tenant or be a system role other than ADMIN/SUPERADMIN (400 for ADMIN). Not on yourself, ADMIN accounts or DELETED users.',
+  })
+  @ApiOkResponse({ content: response(user) })
+  @ResponseMessage('User updated successfully')
+  update(
+    @CurrentIdentity() identity: Identity,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.users.update(tenantScope(identity), id, dto);
   }
 
   @Patch(':id/status')

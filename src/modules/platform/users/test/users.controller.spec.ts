@@ -170,7 +170,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
         await api().post('/api/v1/users').set('x-session', 'yes').send(create).expect(201);
         break;
       case 'update':
-        await app.get(UsersService).update(id, { name: 'New name' });
+        await app.get(UsersService).update('platform', id, { name: 'New name' });
         break;
       case 'delete':
         await api().delete(`/api/v1/users/${id}`).set('x-session', 'yes').expect(200);
@@ -197,7 +197,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
   it('keeps read cache on failed writes and batches that change nothing', async () => {
     await api().get('/api/v1/users').set('x-session', 'yes').expect(200);
     repository.update.mockRejectedValueOnce(new Error('write failed'));
-    await expect(app.get(UsersService).update(id, { name: 'New' })).rejects.toThrow('Unable to save user.');
+    await expect(app.get(UsersService).update('platform', id, { name: 'New' })).rejects.toThrow('Unable to save user.');
     repository.bulkDelete.mockResolvedValue({ deletedCount: 0 });
     repository.bulkRestore.mockResolvedValue({ restoredCount: 0 });
     for (const action of ['bulk-delete', 'bulk-restore']) {
@@ -212,7 +212,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     incr.mockRejectedValueOnce(new Error('private redis connection details'));
     try {
-      await expect(app.get(UsersService).update(id, { name: 'New' })).resolves.toMatchObject({ id });
+      await expect(app.get(UsersService).update('platform', id, { name: 'New' })).resolves.toMatchObject({ id });
       expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('one hour'));
       expect(JSON.stringify(warn.mock.calls)).not.toContain('private redis');
@@ -476,7 +476,8 @@ describe('Users HTTP contract (mock repository; no database)', () => {
     { role_id: null },
     { role_id: '' },
     { role_id: 'not-a-uuid' },
-    { email: 'new@example.com' },
+    { email: 'not-an-email' },
+    { email: null },
     { role: 'ADMIN' },
     { tenant_id: target },
     { status: 'ACTIVE' },
@@ -491,6 +492,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
   });
 
   it.each([
+    { email: 'new@example.com' },
     { role_id: '55555555-5555-4555-8555-555555555555' },
     { name: 'New', role_id: '55555555-5555-4555-8555-555555555555' },
   ])('accepts PATCH body %j', async (body) => {
@@ -500,7 +502,19 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .set('x-session', 'yes')
       .send(body)
       .expect(200);
-    expect(repository.update).toHaveBeenCalledWith(id, body);
+    expect(repository.update).toHaveBeenCalledWith('platform', id, body);
+  });
+
+  it('trims and lowercases the email passed to the update', async () => {
+    repository.update.mockResolvedValue(row());
+    await api()
+      .patch(`/api/v1/users/${id}`)
+      .set('x-session', 'yes')
+      .send({ email: ' New@Example.com ' })
+      .expect(200);
+    expect(repository.update).toHaveBeenCalledWith('platform', id, {
+      email: 'new@example.com',
+    });
   });
 
   it('passes only the trimmed name to the update', async () => {
@@ -510,7 +524,7 @@ describe('Users HTTP contract (mock repository; no database)', () => {
       .set('x-session', 'yes')
       .send({ name: ' New ' })
       .expect(200);
-    expect(repository.update).toHaveBeenCalledWith(id, { name: 'New' });
+    expect(repository.update).toHaveBeenCalledWith('platform', id, { name: 'New' });
     expect(del).toHaveBeenCalledWith(`auth:identity:${id}`);
   });
 

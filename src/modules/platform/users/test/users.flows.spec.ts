@@ -79,7 +79,7 @@ describe('Tenant user API lifecycle without database', () => {
           ).length,
       ),
       create: vi.fn(async ({ data }) => {
-        if ([...stored.values()].some((u) => u.email === data.email))
+        if ([...stored.values()].some((u) => u.email === data.email && u.status !== 'DELETED'))
           throw new Prisma.PrismaClientKnownRequestError('duplicate', {
             code: 'P2002',
             clientVersion: '7',
@@ -266,7 +266,8 @@ describe('Tenant user API lifecycle without database', () => {
       await verify(stored.get(id)!.password_hash, 'Initial-Pass-1!'),
     ).toBe(false);
     await api().delete(`/api/v1/users/${id}`).expect(200);
-    await create('an@example.com').expect(409); // DELETED email remains reserved.
+    const reused = await create('an@example.com').expect(201); // DELETED email can be reused.
+    await api().delete(`/api/v1/users/${reused.body.data.id}`).expect(200);
     await api()
       .patch(`/api/v1/users/${id}/password`)
       .send({ newPassword: 'Changed-Pass-1!' })

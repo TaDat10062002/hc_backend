@@ -1,7 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsString, IsUUID, ValidateIf } from 'class-validator';
-import { trim } from '../utils/user-transforms.js';
+import { IsEmail, IsNotEmpty, IsString, IsUUID, ValidateIf } from 'class-validator';
+import { email, trim } from '../utils/user-transforms.js';
 
 export class UpdateUserDto {
   @ApiPropertyOptional()
@@ -10,6 +10,12 @@ export class UpdateUserDto {
   @IsString()
   @IsNotEmpty()
   name?: string;
+
+  @ApiPropertyOptional({ example: 'an@example.com' })
+  @ValidateIf((_o, v: unknown) => v !== undefined)
+  @Transform(email)
+  @IsEmail()
+  email?: string;
 
   @ApiPropertyOptional({
     format: 'uuid',
